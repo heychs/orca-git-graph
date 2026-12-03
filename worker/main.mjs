@@ -2,6 +2,7 @@
 // `orca serve` / SSH host that owns it) and answers the panel's requests.
 import { resolveSshProgram, runGit as runGitRaw, splitArgs, SshError } from './git-runner.mjs'
 import { existsSync } from 'node:fs'
+import path from 'node:path'
 import { createTrace, runDiagnostics } from './diagnostics.mjs'
 import {
   actionCommands,
@@ -162,6 +163,7 @@ export default function activate(orca) {
       }
     }
     const info = {
+      workspaceId: ws.id ?? ctx.workspaceId ?? null,
       name: ws.name,
       project: ws.project ?? null,
       hostId: ws.hostId,
@@ -260,6 +262,34 @@ export default function activate(orca) {
       return parseDetails(results)
     } catch (e) {
       return failure(e, info)
+    }
+  })
+
+  // Opens a file from the commit details in an Orca editor tab. Git gives paths from the
+  // repository root; Orca wants them from the workspace folder, which can be a subfolder.
+  handle('file.open', async (input = {}) => {
+    const { info, error } = await resolveTarget()
+    if (error) return { ok: false, info, error }
+    const file = String(input.path || '')
+    const root = String(input.root || info.path || '')
+    if (!file || file.includes('\0')) return { ok: false, error: { kind: 'invalid', message: 'No file' } }
+    const posix = !/^[A-Za-z]:[\\/]|^\\\\/.test(info.path)
+    const p = posix ? path.posix : path.win32
+    const abs = p.resolve(root, ...file.split('/'))
+    const rel = p.relative(info.path, abs)
+    if (!rel || rel.startsWith('..') || p.isAbsolute(rel)) {
+      return { ok: false, error: { kind: 'outside', message: `${file} is outside this workspace folder.` } }
+    }
+    if (!info.workspaceId) return { ok: false, error: { kind: 'no_workspace', message: 'No workspace id to open the file in.' } }
+    try {
+      await orca.host.call('editor.open', { workspaceId: info.workspaceId, path: rel.split(p.sep).join('/') })
+      return { ok: true }
+    } catch (e) {
+      const message =
+        e?.code === 'capability_denied'
+          ? 'Opening files needs the "workspace:write" permission. Approve the update in Settings → Plugins.'
+          : `${e?.code ? `[${e.code}] ` : ''}${e?.message || e}`
+      return { ok: false, error: { kind: e?.code || 'failed', message } }
     }
   })
 

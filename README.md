@@ -19,7 +19,7 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 1. 이 폴더를 desktop 컴퓨터에 둡니다 (예: `~/orca-plugins/remote-git-graph`).
 2. Orca → **Settings → Plugins** → (처음이면 **Turn on plugins**) → **Development folders…** → 폴더 추가
    - 또는 터미널에서: `orca plugin dev load ~/orca-plugins/remote-git-graph` (승인 지문 안내가 나오면 그대로 다시 실행)
-3. 권한 검토 후 활성화합니다. 요청 권한: `workspace:read`, `settings:own`, 전체 접근(worker).
+3. 권한 검토 후 활성화합니다. 요청 권한: `workspace:read`, `workspace:write`(파일 열기), `settings:own`, 전체 접근(worker).
 4. **Settings → Plugins → Remote Git Graph**에서 **SSH host**를 설정합니다.
    - desktop 터미널에서 `ssh <값> true`가 비밀번호 없이 통과해야 합니다 (키 또는 ssh-agent).
    - 서버가 여러 대면 **SSH host per Orca host**에 `runtime:env_xxx = my-server`처럼 한 줄씩 씁니다.
@@ -37,6 +37,7 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 - stash는 만든 커밋에서 갈라져 나온 네모 노드와 `stash@{n}` 배지로 표시
 - 폭에 따라 작성자/SHA/날짜 열을 자동으로 숨김, 검색 시 일치하지 않는 행은 흐리게 (Enter/Shift+Enter로 이동)
 - 커밋 클릭 시 하단 상세 패널: 메시지 본문, 부모(클릭 이동), 포함 브랜치, 변경 파일과 +/−
+- 변경 파일을 클릭하면 Orca 에디터 탭에서 그 파일의 **현재 버전**이 열림 (커밋 시점 버전이 아님, 삭제된 파일은 제외)
 
 **우클릭 Git 작업** (실행 전 확인 창에 실제 실행할 `git` 명령을 그대로 보여 줌)
 - 커밋: detached checkout, 브랜치/태그 생성, 현재 브랜치로 merge, rebase, cherry-pick, revert, reset(soft/mixed/hard), SHA·제목 복사

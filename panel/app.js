@@ -556,7 +556,11 @@ async function showDetails(sha, quiet = false) {
       <div class="kv" style="margin:0 0 4px"><span>${res.files.length}${res.filesTruncated ? '+' : ''} file${res.files.length === 1 ? '' : 's'}</span><b class="num"><span class="add">+${totalAdd}</span> <span class="del">−${totalDel}</span></b></div>
       ${res.files
         .map(
-          (f) => `<div class="file" title="${esc(f.from ? `${f.from} → ${f.path}` : f.path)}">
+          (f) => `<div class="file${f.status === 'D' ? ' gone' : ''}" data-file="${esc(f.path)}" title="${esc(
+            f.status === 'D'
+              ? `${f.path}\nDeleted in this commit`
+              : `${f.from ? `${f.from} → ${f.path}` : f.path}\nClick to open the current version`
+          )}">
           <span class="st st-${f.status}">${f.status}</span>
           <span class="path">&lrm;${esc(f.from ? `${f.from} → ${f.path}` : f.path)}</span>
           <span class="num">${f.add == null ? 'bin' : `<span class="add">+${f.add}</span> <span class="del">−${f.del}</span>`}</span></div>`
@@ -565,7 +569,16 @@ async function showDetails(sha, quiet = false) {
     </div>`
 }
 
-els.detailsBody.addEventListener('click', (e) => {
+els.detailsBody.addEventListener('click', async (e) => {
+  const file = e.target.closest('.file[data-file]')
+  if (file && !file.classList.contains('gone') && state.data) {
+    const res = await request('file.open', { path: file.dataset.file, root: state.data.root }, 15000).catch((err) => ({
+      ok: false,
+      error: { message: err.message }
+    }))
+    if (!res.ok) toast(res.error?.message || 'Could not open the file', 'error')
+    return
+  }
   const t = e.target.closest('[data-goto],[data-copy],[data-close]')
   if (!t) return
   if (t.dataset.close !== undefined) {

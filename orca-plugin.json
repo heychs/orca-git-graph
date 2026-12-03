@@ -4,11 +4,13 @@
   "execution": "trusted-worker",
   "id": "remote-git-graph",
   "name": "Remote Git Graph",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A readable Git graph with right-click Git actions for the focused workspace, including workspaces on an `orca serve` host, read over your own SSH.",
   "license": "MIT",
   "repository": "https://github.com/heychs/orca-git-graph",
-  "engines": { "orca": ">=1.4.248" },
+  "engines": {
+    "orca": ">=1.4.248"
+  },
   "pluginApi": 1,
   "main": "worker/main.mjs",
   "contributes": {
@@ -78,5 +80,15 @@
       }
     ]
   },
-  "capabilities": [{ "kind": "workspace:read" }, { "kind": "settings:own" }]
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
 }
