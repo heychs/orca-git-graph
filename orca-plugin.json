@@ -1,0 +1,82 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "remote-git-graph",
+  "name": "Remote Git Graph",
+  "version": "0.2.3",
+  "description": "A readable Git graph with right-click Git actions for the focused workspace, including workspaces on an `orca serve` host, read over your own SSH.",
+  "license": "MIT",
+  "repository": "https://github.com/heychs/orca-git-graph",
+  "engines": { "orca": ">=1.4.248" },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "graph",
+        "title": "Git Graph",
+        "icon": "branch",
+        "entry": "panel/index.html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "sshHost",
+        "title": "SSH host",
+        "description": "SSH target for workspaces that live on another machine (an `orca serve` host or an SSH host): an alias from ~/.ssh/config or user@host. It must connect without a password prompt (key or ssh-agent).",
+        "type": "string",
+        "default": "",
+        "placeholder": "my-server"
+      },
+      {
+        "key": "sshHostMap",
+        "title": "SSH host per Orca host",
+        "description": "For several servers: one line per Orca host id, as `hostId = ssh-target`. The panel shows the host id when it is missing. Overrides SSH host.",
+        "type": "string",
+        "multiline": true,
+        "default": "",
+        "placeholder": "runtime:env_abc123 = my-server"
+      },
+      {
+        "key": "sshOptions",
+        "title": "Extra ssh options",
+        "description": "Added to every ssh call, such as `-p 2222 -i ~/.ssh/work_key`.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "sshPath",
+        "title": "ssh program",
+        "description": "Full path to ssh, if the default does not work. Empty: on Windows the system OpenSSH (C:\\Windows\\System32\\OpenSSH\\ssh.exe), elsewhere ssh from PATH.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "sshMultiplex",
+        "title": "Reuse SSH connections",
+        "description": "Keep one SSH connection open for a few minutes (ControlMaster) so refreshes are fast. Not used on Windows.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "pageSize",
+        "title": "Commits per page",
+        "type": "integer",
+        "default": 300,
+        "minimum": 50,
+        "maximum": 3000
+      },
+      {
+        "key": "autoRefreshSeconds",
+        "title": "Auto-refresh interval (seconds)",
+        "description": "How often to check for new commits, branch moves and changed files while the panel is visible. 0 turns it off.",
+        "type": "integer",
+        "default": 10,
+        "minimum": 0,
+        "maximum": 600
+      }
+    ]
+  },
+  "capabilities": [{ "kind": "workspace:read" }, { "kind": "settings:own" }]
+}

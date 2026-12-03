@@ -1,0 +1,1351 @@
+import { layoutGraph, LANE_COLORS } from './graph.js'
+
+const orca = window.orca
+const $ = (id) => document.getElementById(id)
+const els = {
+  repoName: $('repo-name'),
+  repoHost: $('repo-host'),
+  repo: $('repo'),
+  graph: $('graph'),
+  spacer: $('spacer'),
+  rows: $('rows'),
+  empty: $('empty'),
+  banner: $('banner'),
+  search: $('search'),
+  searchCount: $('search-count'),
+  details: $('details'),
+  detailsBody: $('details-body'),
+  detailsResize: $('details-resize'),
+  menu: $('menu'),
+  modal: $('modal'),
+  toast: $('toast'),
+  clip: $('clip'),
+  fetch: $('btn-fetch'),
+  refresh: $('btn-refresh'),
+  options: $('btn-options')
+}
+
+const ROW_H = 26
+const WORKTREE = '*worktree*'
+
+// ---------- view options (kept per plugin in the frame's localStorage) ----------
+const OPTION_DEFAULTS = { scope: 'all', showRemotes: true, showTags: true, dateMode: 'relative', showMeta: true }
+function loadOptions() {
+  try {
+    return { ...OPTION_DEFAULTS, ...JSON.parse(localStorage.getItem('gg.options') || '{}') }
+  } catch {
+    return { ...OPTION_DEFAULTS }
+  }
+}
+function saveOptions() {
+  try {
+    localStorage.setItem('gg.options', JSON.stringify(state.options))
+  } catch {}
+}
+
+const state = {
+  options: loadOptions(),
+  data: null,
+  items: [],
+  layout: null,
+  refsBySha: new Map(),
+  selected: null,
+  limit: 0,
+  pageSize: 300,
+  loading: false,
+  fingerprint: null,
+  search: '',
+  matches: [],
+  matchIndex: -1,
+  laneW: 14,
+  graphW: 40,
+  generation: 0
+}
+
+// ---------- helpers ----------
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+// Panel-side trace: failed requests and script errors, added to the diagnostics report.
+const panelLog = []
+function panelTrace(kind, text) {
+  panelLog.push(`${new Date().toISOString().slice(11, 23)} ${kind} ${text}`)
+  if (panelLog.length > 100) panelLog.shift()
+}
+window.addEventListener('error', (e) => panelTrace('error', `${e.message} @ ${e.filename?.split('/').pop()}:${e.lineno}`))
+window.addEventListener('unhandledrejection', (e) => panelTrace('rejection', String(e.reason?.stack || e.reason)))
+
+async function request(name, input, timeoutMs = 60000) {
+  const started = Date.now()
+  try {
+    const result = await orca.plugin.request(name, input, { timeoutMs })
+    if (result && result.ok === false && name !== 'git.preview') {
+      panelTrace('answer', `${name} ok:false ${JSON.stringify(result.error)}`)
+    }
+    return result
+  } catch (error) {
+    panelTrace('request-error', `${name} after ${Date.now() - started} ms: [${error.code ?? '?'}] ${error.message}`)
+    throw error
+  }
+}
+
+function toast(message, kind = '') {
+  els.toast.textContent = message
+  els.toast.className = `toast ${kind}`
+  clearTimeout(toast.timer)
+  toast.timer = setTimeout(() => els.toast.classList.add('hidden'), kind === 'error' ? 5000 : 2200)
+}
+
+function copy(text) {
+  // navigator.clipboard is refused in plugin frames; execCommand works inside a click.
+  els.clip.value = text
+  els.clip.select()
+  const ok = document.execCommand('copy')
+  toast(ok ? `Copied ${text.length > 40 ? text.slice(0, 40) + '…' : text}` : 'Copy failed', ok ? '' : 'error')
+}
+
+function relTime(sec) {
+  const d = Date.now() / 1000 - sec
+  if (d < 60) return 'now'
+  if (d < 3600) return `${Math.floor(d / 60)}m`
+  if (d < 86400) return `${Math.floor(d / 3600)}h`
+  if (d < 86400 * 30) return `${Math.floor(d / 86400)}d`
+  if (d < 86400 * 365) return `${Math.floor(d / (86400 * 30))}mo`
+  return `${Math.floor(d / (86400 * 365))}y`
+}
+function absTime(sec) {
+  const t = new Date(sec * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`
+}
+const shortSha = (h) => h.slice(0, 7)
+
+// ---------- loading ----------
+async function load({ reset = false, keepScroll = true } = {}) {
+  if (state.loading) {
+    state.reloadQueued = true
+    return
+  }
+  state.loading = true
+  els.refresh.classList.add('busy')
+  const generation = ++state.generation
+  if (reset) {
+    state.limit = state.pageSize
+    state.selected = null
+  }
+  const scrollTop = els.graph.scrollTop
+  try {
+    const res = await request('graph.load', {
+      limit: state.limit || state.pageSize,
+      skip: 0,
+      scope: state.options.scope,
+      showRemotes: state.options.showRemotes,
+      showTags: state.options.showTags
+    })
+    if (generation !== state.generation) return
+    if (!res.ok) {
+      showError(res)
+      return
+    }
+    state.data = res
+    buildModel()
+    renderHeader()
+    renderBanner()
+    els.empty.classList.add('hidden')
+    layoutRows()
+    if (!keepScroll || reset) els.graph.scrollTop = 0
+    else els.graph.scrollTop = scrollTop
+    applySearch(false)
+    render()
+    if (state.selected && !state.items.some((c) => c.h === state.selected)) closeDetails()
+    else if (state.selected && !els.details.classList.contains('hidden')) showDetails(state.selected, true)
+  } catch (error) {
+    showError({ error: { kind: error.code || 'failed', message: error.message } })
+  } finally {
+    state.loading = false
+    els.refresh.classList.remove('busy')
+    if (state.reloadQueued) {
+      state.reloadQueued = false
+      load()
+    }
+  }
+}
+
+function buildModel() {
+  const d = state.data
+  const items = []
+  if (d.uncommitted.total > 0 && d.head) {
+    items.push({ h: WORKTREE, p: [d.head], virtual: true, s: '', an: '', at: Date.now() / 1000 })
+  }
+  for (const c of d.commits) items.push(c)
+  state.items = items
+  state.index = new Map(items.map((c, i) => [c.h, i]))
+
+  const by = new Map()
+  const get = (sha) => {
+    let r = by.get(sha)
+    if (!r) by.set(sha, (r = { heads: [], remotes: [], tags: [] }))
+    return r
+  }
+  for (const r of d.refs) {
+    if (r.type === 'head') get(r.sha).heads.push(r)
+    else if (r.type === 'remote') get(r.sha).remotes.push(r)
+    else get(r.sha).tags.push(r)
+  }
+  // Fold "origin/main" into the "main" badge when both point at the same commit.
+  for (const r of by.values()) {
+    for (const h of r.heads) {
+      h.syncedRemotes = []
+      r.remotes = r.remotes.filter((rm) => {
+        const slash = rm.name.indexOf('/')
+        const remote = rm.name.slice(0, slash)
+        const branch = rm.name.slice(slash + 1)
+        if (branch === h.name && (!h.upstream || h.upstream === rm.name)) {
+          h.syncedRemotes.push(remote)
+          return false
+        }
+        return true
+      })
+    }
+    r.heads.sort((a, b) => Number(b.current) - Number(a.current))
+  }
+  state.refsBySha = by
+  state.currentBranch = d.refs.find((r) => r.type === 'head' && r.current) || null
+}
+
+/** Same branch, same color: hash the branch name a lane starts at; main/master/trunk get color 0. */
+function laneColorFor(c) {
+  const r = state.refsBySha.get(c.h)
+  let name = c.virtual ? state.currentBranch?.name : r?.heads[0]?.name
+  if (!name && r?.remotes[0]) name = r.remotes[0].name.slice(r.remotes[0].name.indexOf('/') + 1)
+  if (!name) return undefined
+  if (/^(main|master|trunk|develop)$/.test(name)) return name === 'develop' ? 2 : 0
+  let h = 0
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) | 0
+  return 1 + (Math.abs(h) % (LANE_COLORS - 1))
+}
+
+function layoutRows() {
+  const complete = !state.data.hasMore
+  // HEAD's first-parent line stays on the left.
+  const pinned = new Set()
+  let sha = state.items[0]?.virtual ? WORKTREE : state.data.head
+  while (sha && state.index.has(sha) && !pinned.has(sha)) {
+    pinned.add(sha)
+    sha = state.items[state.index.get(sha)].p[0]
+  }
+  state.layout = layoutGraph(state.items, { complete, colorHint: laneColorFor, pinned })
+  const lanes = Math.max(1, state.layout.maxWidth)
+  state.laneW = lanes <= 12 ? 14 : Math.max(6, Math.floor(168 / lanes))
+  state.graphW = Math.ceil(lanes * state.laneW + 8)
+  const extra = state.data.hasMore ? 40 : 8
+  els.spacer.style.height = `${state.items.length * ROW_H + extra}px`
+}
+
+// ---------- header, banner, errors ----------
+function renderHeader() {
+  const d = state.data
+  const info = d.info || {}
+  const name = info.project || info.name || d.root.split('/').pop()
+  els.repoName.textContent = name
+  const where = info.sshHost ? `${info.sshHost}` : info.hostId && info.hostId !== 'local' ? info.hostId : 'local'
+  const branch = d.branch ?? (d.head ? `detached @ ${shortSha(d.head)}` : 'no commits')
+  els.repoHost.textContent = `${branch} · ${where}`
+  els.repo.title = `${d.root}\non ${where}`
+}
+
+function renderBanner() {
+  const d = state.data
+  const b = els.banner
+  if (!d.operation) {
+    b.classList.add('hidden')
+    return
+  }
+  const label = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-pick', revert: 'Revert' }[d.operation]
+  b.className = 'banner warn'
+  b.innerHTML = `<span class="grow"><b>${label} in progress.</b> Resolve conflicts in Source Control, then continue or abort.</span>
+    ${d.operation !== 'merge' ? '<button class="btn" data-op="continue">Continue</button>' : ''}
+    <button class="btn" data-op="abort">Abort</button>`
+  b.querySelectorAll('button').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const op = btn.dataset.op
+      if (op === 'abort') {
+        confirmAction({
+          title: `Abort ${label.toLowerCase()}?`,
+          text: 'Your branch goes back to how it was before it started. Conflict resolutions made so far are lost.',
+          danger: true,
+          confirmLabel: 'Abort',
+          build: () => ({ action: 'abortOperation', args: { operation: d.operation } })
+        })
+      } else {
+        runAction('continueOperation', { operation: d.operation }, `${label} continued`)
+      }
+    })
+  )
+}
+
+function showError(res) {
+  const e = res.error || {}
+  state.data = null
+  state.items = []
+  els.rows.innerHTML = ''
+  els.spacer.style.height = '0px'
+  els.banner.classList.add('hidden')
+  closeDetails()
+  const info = res.info || {}
+  els.repoName.textContent = info.project || info.name || 'Git Graph'
+  els.repoHost.textContent = info.hostId && info.hostId !== 'local' ? info.hostId : ''
+  let html
+  if (e.kind === 'ssh_not_configured') {
+    html = `<h3>Set up SSH for this host</h3>
+      <p>This workspace lives on <code>${esc(e.hostId)}</code>. Orca runs plugins on this computer, so
+      Git Graph reads the repository over your own SSH.</p>
+      <p>Open <b>Settings → Plugins → Remote Git Graph</b> and set <b>SSH host</b> to a target this
+      computer can reach without a password prompt (an alias from <code>~/.ssh/config</code> or
+      <code>user@host</code>). For several servers, use <b>SSH host per Orca host</b>:</p>
+      <pre>${esc(e.hostId)} = my-server</pre>`
+  } else if (e.kind === 'ssh_failed' || e.kind === 'ssh_missing') {
+    html = `<h3>Could not connect over SSH</h3>
+      <p>Check that <code>ssh ${esc(info.sshHost || '')}</code> works from a terminal on this computer
+      without asking for a password (key or agent), then refresh.</p><pre>${esc(e.message)}</pre>`
+  } else if (e.kind === 'no_workspace') {
+    html = `<h3>No workspace</h3><p>${esc(e.message)}</p>`
+  } else if (e.kind === 'not_repo') {
+    html = `<h3>Not a Git repository</h3><p>${esc(info.path || '')}</p><pre>${esc(e.message)}</pre>`
+  } else {
+    html = `<h3>Could not load the graph</h3><pre>${esc(e.message || e.kind)}</pre>`
+  }
+  els.empty.innerHTML = `${html}<p><button class="btn" id="retry">Retry</button> <button class="btn" id="diag">Run diagnostics</button></p>`
+  els.empty.classList.remove('hidden')
+  $('retry').addEventListener('click', () => load({ reset: true }))
+  $('diag').addEventListener('click', openDiagnostics)
+}
+
+// ---------- rendering ----------
+const x = (lane) => 4 + lane * state.laneW + state.laneW / 2
+
+function segPath(x1, y1, x2, y2) {
+  if (x1 === x2) return `M${x1} ${y1}V${y2}`
+  const my = (y1 + y2) / 2
+  return `M${x1} ${y1}C${x1} ${my} ${x2} ${my} ${x2} ${y2}`
+}
+
+function laneSvg(item, row) {
+  const H = ROW_H
+  const mid = H / 2
+  let paths = ''
+  const virtual = item.virtual
+  // Top edge → middle, then middle → bottom edge: rows join exactly at their borders.
+  for (const s of row.incoming) {
+    paths += `<path d="${segPath(x(s.from), 0, x(s.to), mid)}" stroke="var(--lane-${s.color})"/>`
+  }
+  for (const s of row.outgoing) {
+    const dash = virtual && s.fromNode ? ' stroke-dasharray="2 2"' : ''
+    paths += `<path d="${segPath(x(s.from), mid, x(s.to), H)}" stroke="var(--lane-${s.color})"${dash}/>`
+  }
+  const cx = x(row.col)
+  const color = `var(--lane-${row.color})`
+  const isHead = state.data.head === item.h
+  let node
+  if (virtual) {
+    node = `<circle cx="${cx}" cy="${mid}" r="4" fill="var(--bg)" stroke="${color}" stroke-width="1.6" stroke-dasharray="2 1.6"/>`
+  } else if (isHead) {
+    node = `<circle cx="${cx}" cy="${mid}" r="6" fill="var(--bg)" stroke="${color}" stroke-width="2"/><circle cx="${cx}" cy="${mid}" r="3" fill="${color}"/>`
+  } else if (row.merge) {
+    node = `<circle cx="${cx}" cy="${mid}" r="3.6" fill="var(--bg)" stroke="${color}" stroke-width="1.8"/>`
+  } else {
+    node = `<circle cx="${cx}" cy="${mid}" r="4" fill="${color}" stroke="var(--bg)" stroke-width="1.2"/>`
+  }
+  return `<svg class="lanes" width="${state.graphW}" viewBox="0 0 ${state.graphW} ${H}"><g fill="none" stroke-width="1.8" stroke-linecap="round">${paths}</g>${node}</svg>`
+}
+
+const TAG_ICON = '<svg viewBox="0 0 12 12"><path d="M1.5 1.5h4l5 5-4 4-5-5zM4 4h.01"/></svg>'
+
+function refBadges(item, row) {
+  const r = state.refsBySha.get(item.h)
+  const out = []
+  if (state.data.head === item.h && !state.data.branch) {
+    out.push(`<span class="ref headref" data-ref-type="detached" title="Detached HEAD"><span>HEAD</span></span>`)
+  }
+  if (!r) return out.join('')
+  const color = `var(--lane-${row.color})`
+  for (const h of r.heads) {
+    const track = h.current && h.track ? trackText(h.track) : ''
+    const remotes = h.syncedRemotes.length ? `<span class="remotes">⇄ ${esc(h.syncedRemotes.join(', '))}</span>` : ''
+    const title = [
+      h.current ? `${h.name} (checked out)` : h.name,
+      h.upstream ? `tracks ${h.upstream}${h.track ? ` [${h.track}]` : ''}` : '',
+      h.syncedRemotes.length ? `same commit as ${h.syncedRemotes.map((x) => `${x}/${h.name}`).join(', ')}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n')
+    out.push(
+      `<span class="ref${h.current ? ' current' : ''}" style="--c:${color}" data-ref-type="head" data-ref="${esc(h.name)}" title="${esc(title)}"><span>${esc(h.name)}</span>${remotes}${track}</span>`
+    )
+  }
+  for (const rm of r.remotes) {
+    out.push(
+      `<span class="ref remote" style="--c:${color}" data-ref-type="remote" data-ref="${esc(rm.name)}" title="${esc(rm.name)} (remote)"><span>${esc(rm.name)}</span></span>`
+    )
+  }
+  for (const t of r.tags) {
+    out.push(
+      `<span class="ref tag" data-ref-type="tag" data-ref="${esc(t.name)}" title="${esc(t.name)}${t.annotated ? ' (annotated tag)' : ' (tag)'}">${TAG_ICON}<span>${esc(t.name)}</span></span>`
+    )
+  }
+  return out.join('')
+}
+
+function trackText(track) {
+  const ahead = /ahead (\d+)/.exec(track)
+  const behind = /behind (\d+)/.exec(track)
+  if (track === 'gone') return ' <span class="track">✕</span>'
+  const parts = []
+  if (ahead) parts.push(`↑${ahead[1]}`)
+  if (behind) parts.push(`↓${behind[1]}`)
+  return parts.length ? ` <span class="track">${parts.join(' ')}</span>` : ''
+}
+
+function render() {
+  if (!state.data) return
+  const top = els.graph.scrollTop
+  const height = els.graph.clientHeight
+  const start = Math.max(0, Math.floor(top / ROW_H) - 10)
+  const end = Math.min(state.items.length, Math.ceil((top + height) / ROW_H) + 10)
+  const matchSet = state.matchSet
+  const html = []
+  for (let i = start; i < end; i++) {
+    const item = state.items[i]
+    const row = state.layout.rows[i]
+    const classes = ['row']
+    if (item.h === state.selected) classes.push('selected')
+    if (item.virtual) classes.push('virtual')
+    if (item.h === state.data.head) classes.push('head')
+    if (row.merge) classes.push('merge')
+    if (matchSet) classes.push(matchSet.has(i) ? 'match' : 'dim')
+    let subject
+    let meta = ''
+    if (item.virtual) {
+      const u = state.data.uncommitted
+      subject = `Uncommitted changes (${u.total}${u.untracked ? `, ${u.untracked} untracked` : ''})`
+    } else {
+      subject = item.s
+      const date = state.options.dateMode === 'relative' ? relTime(item.at) : absTime(item.at)
+      meta = `<span class="meta"><span class="author">${esc(item.an)}</span><span class="sha">${shortSha(item.h)}</span><span class="date" title="${absTime(item.at)}">${date}</span></span>`
+    }
+    html.push(
+      `<div class="${classes.join(' ')}" data-i="${i}" style="top:${i * ROW_H}px" title="${item.virtual ? '' : esc(`${item.s}\n${item.an} · ${absTime(item.at)}\n${item.h}`)}">${laneSvg(item, row)}<span class="text">${refBadges(item, row)}<span class="subject">${esc(subject)}</span></span>${state.options.showMeta ? meta : ''}</div>`
+    )
+  }
+  if (state.data.hasMore) {
+    html.push(
+      `<div class="load-more" style="top:${state.items.length * ROW_H + 3}px"><button class="btn" id="load-more">Load ${state.pageSize} more</button></div>`
+    )
+  }
+  els.rows.innerHTML = html.join('')
+  const more = $('load-more')
+  if (more) {
+    more.addEventListener('click', () => {
+      state.limit += state.pageSize
+      load()
+    })
+  }
+}
+
+let scrollFrame = 0
+els.graph.addEventListener('scroll', () => {
+  if (scrollFrame) return
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0
+    render()
+  })
+})
+new ResizeObserver(() => render()).observe(els.graph)
+
+// ---------- selection & details ----------
+function select(index, { reveal = true, details = true } = {}) {
+  const item = state.items[index]
+  if (!item) return
+  state.selected = item.h
+  if (reveal) revealRow(index)
+  render()
+  if (details) {
+    if (item.virtual) showWorktreeDetails()
+    else showDetails(item.h)
+  }
+}
+
+function revealRow(index) {
+  const top = index * ROW_H
+  const g = els.graph
+  if (top < g.scrollTop) g.scrollTop = top
+  else if (top + ROW_H > g.scrollTop + g.clientHeight) g.scrollTop = top - g.clientHeight + ROW_H * 2
+}
+
+function closeDetails() {
+  els.details.classList.add('hidden')
+}
+
+function showWorktreeDetails() {
+  const u = state.data.uncommitted
+  els.details.classList.remove('hidden')
+  els.detailsBody.innerHTML = `<button class="icon close" data-close title="Close">✕</button>
+    <h4>Uncommitted changes</h4>
+    <div class="kv"><span>Changed</span><b>${u.total - u.untracked} tracked, ${u.untracked} untracked</b>
+    <span>Stashes</span><b>${state.data.stashes.length}</b></div>
+    <p class="body">Review and commit them in Orca's Source Control. Right-click this row to stash them.</p>`
+}
+
+async function showDetails(sha, quiet = false) {
+  els.details.classList.remove('hidden')
+  if (!quiet) els.detailsBody.innerHTML = `<p style="color:var(--muted)">Loading ${shortSha(sha)}…</p>`
+  const res = await request('commit.details', { sha })
+  if (state.selected !== sha) return
+  if (!res.ok) {
+    els.detailsBody.innerHTML = `<pre>${esc(res.error?.message)}</pre>`
+    return
+  }
+  const c = res.commit
+  const [subject, ...rest] = c.body.split('\n')
+  const body = rest.join('\n').trim()
+  const parents = c.p
+    .map((p) => `<a class="sha" data-goto="${p}" title="Go to parent">${shortSha(p)}</a>`)
+    .join(' ')
+  const committer =
+    c.cn !== c.an || c.ce !== c.ae ? `<span>Committer</span><b>${esc(c.cn)} &lt;${esc(c.ce)}&gt; · ${absTime(c.ct)}</b>` : ''
+  const totalAdd = res.files.reduce((n, f) => n + (f.add || 0), 0)
+  const totalDel = res.files.reduce((n, f) => n + (f.del || 0), 0)
+  els.detailsBody.innerHTML = `<button class="icon close" data-close title="Close">✕</button>
+    <h4>${esc(subject)}</h4>
+    ${body ? `<div class="body">${esc(body)}</div>` : ''}
+    <div class="kv">
+      <span>Commit</span><b><a class="sha" data-copy="${c.h}" title="Copy">${c.h}</a></b>
+      ${c.p.length ? `<span>Parent${c.p.length > 1 ? 's' : ''}</span><b>${parents}${c.p.length > 1 ? ' <span style="color:var(--muted)">(diff vs first)</span>' : ''}</b>` : ''}
+      <span>Author</span><b>${esc(c.an)} &lt;${esc(c.ae)}&gt; · ${absTime(c.at)}</b>
+      ${committer}
+      ${res.branches.length ? `<span>In</span><b>${res.branches.map(esc).join(', ')}</b>` : ''}
+    </div>
+    <div class="files">
+      <div class="kv" style="margin:0 0 4px"><span>${res.files.length}${res.filesTruncated ? '+' : ''} file${res.files.length === 1 ? '' : 's'}</span><b class="num"><span class="add">+${totalAdd}</span> <span class="del">−${totalDel}</span></b></div>
+      ${res.files
+        .map(
+          (f) => `<div class="file" title="${esc(f.from ? `${f.from} → ${f.path}` : f.path)}">
+          <span class="st st-${f.status}">${f.status}</span>
+          <span class="path">&lrm;${esc(f.from ? `${f.from} → ${f.path}` : f.path)}</span>
+          <span class="num">${f.add == null ? 'bin' : `<span class="add">+${f.add}</span> <span class="del">−${f.del}</span>`}</span></div>`
+        )
+        .join('')}
+    </div>`
+}
+
+els.detailsBody.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-goto],[data-copy],[data-close]')
+  if (!t) return
+  if (t.dataset.close !== undefined) {
+    closeDetails()
+    return
+  }
+  if (t.dataset.copy) copy(t.dataset.copy)
+  if (t.dataset.goto) {
+    const i = state.index.get(t.dataset.goto)
+    if (i === undefined) toast('That commit is not loaded yet; load more or switch to All branches.')
+    else select(i)
+  }
+})
+
+// Resize the details pane by dragging its top edge.
+els.detailsResize.addEventListener('pointerdown', (e) => {
+  const startY = e.clientY
+  const startH = els.details.getBoundingClientRect().height
+  els.detailsResize.setPointerCapture(e.pointerId)
+  const move = (ev) => {
+    els.details.style.height = `${Math.max(120, startH - (ev.clientY - startY))}px`
+  }
+  const up = () => {
+    els.detailsResize.removeEventListener('pointermove', move)
+    els.detailsResize.removeEventListener('pointerup', up)
+  }
+  els.detailsResize.addEventListener('pointermove', move)
+  els.detailsResize.addEventListener('pointerup', up)
+})
+
+// ---------- row events ----------
+els.rows.addEventListener('click', (e) => {
+  const rowEl = e.target.closest('.row')
+  if (!rowEl) return
+  select(Number(rowEl.dataset.i), { reveal: false })
+})
+
+els.rows.addEventListener('dblclick', (e) => {
+  const badge = e.target.closest('.ref')
+  if (badge && badge.dataset.refType === 'head') {
+    const name = badge.dataset.ref
+    if (state.currentBranch?.name !== name) runAction('checkout', { branch: name }, `Switched to ${name}`)
+  }
+})
+
+els.rows.addEventListener('contextmenu', (e) => {
+  e.preventDefault()
+  const rowEl = e.target.closest('.row')
+  if (!rowEl) return
+  const index = Number(rowEl.dataset.i)
+  const item = state.items[index]
+  select(index, { reveal: false, details: false })
+  const badge = e.target.closest('.ref')
+  let items
+  if (badge && badge.dataset.refType === 'head') items = localBranchMenu(badge.dataset.ref, item)
+  else if (badge && badge.dataset.refType === 'remote') items = remoteBranchMenu(badge.dataset.ref, item)
+  else if (badge && badge.dataset.refType === 'tag') items = tagMenu(badge.dataset.ref, item)
+  else if (item.virtual) items = worktreeMenu()
+  else items = commitMenu(item)
+  openMenu(items, e.clientX, e.clientY)
+})
+
+els.graph.addEventListener('keydown', (e) => {
+  if (!state.items.length) return
+  const i = state.selected ? state.index.get(state.selected) ?? -1 : -1
+  if (e.key === 'ArrowDown' || e.key === 'j') {
+    e.preventDefault()
+    select(Math.min(state.items.length - 1, i + 1))
+  } else if (e.key === 'ArrowUp' || e.key === 'k') {
+    e.preventDefault()
+    select(Math.max(0, i - 1))
+  } else if (e.key === 'Escape') {
+    closeDetails()
+  } else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && i >= 0) {
+    e.preventDefault()
+    const rowEl = els.rows.querySelector(`.row[data-i="${i}"]`)
+    const rect = rowEl?.getBoundingClientRect()
+    const item = state.items[i]
+    openMenu(item.virtual ? worktreeMenu() : commitMenu(item), rect ? rect.left + 40 : 40, rect ? rect.bottom : 40)
+  }
+})
+
+// ---------- menus ----------
+function currentName() {
+  return state.currentBranch?.name ?? null
+}
+function headLabel() {
+  return currentName() ?? 'HEAD'
+}
+
+function commitMenu(c) {
+  const isHead = c.h === state.data.head
+  const merge = c.p.length > 1
+  const cur = headLabel()
+  return [
+    { title: `${shortSha(c.h)} · ${c.s}` },
+    { label: 'Checkout (detached HEAD)', disabled: isHead, run: () => checkoutDetachedDialog(c.h, shortSha(c.h)) },
+    { label: 'Create branch here…', run: () => createBranchDialog(c.h) },
+    { label: 'Create tag here…', run: () => createTagDialog(c.h) },
+    '-',
+    { label: `Merge into ${cur}…`, disabled: isHead, run: () => mergeDialog(c.h, shortSha(c.h)) },
+    { label: `Rebase ${cur} onto this…`, disabled: isHead, run: () => rebaseDialog(c.h, shortSha(c.h)) },
+    { label: 'Cherry-pick…', disabled: isHead, run: () => cherryPickDialog(c, merge) },
+    { label: 'Revert…', run: () => revertDialog(c, merge) },
+    '-',
+    { label: `Reset ${cur} to here…`, disabled: isHead, run: () => resetDialog(c) },
+    '-',
+    { label: 'Copy commit SHA', hint: shortSha(c.h), run: () => copy(c.h) },
+    { label: 'Copy subject', run: () => copy(c.s) }
+  ]
+}
+
+function localBranchMenu(name, item) {
+  const isCurrent = currentName() === name
+  const cur = headLabel()
+  const ref = state.data.refs.find((r) => r.type === 'head' && r.name === name)
+  const remotes = state.data.remotes
+  const menu = [
+    { title: `Branch ${name}` },
+    { label: 'Checkout', hint: 'double-click', disabled: isCurrent, run: () => runAction('checkout', { branch: name }, `Switched to ${name}`) },
+    { label: `Merge into ${cur}…`, disabled: isCurrent, run: () => mergeDialog(name, name) },
+    { label: `Rebase ${cur} onto ${name}…`, disabled: isCurrent, run: () => rebaseDialog(name, name) },
+    '-'
+  ]
+  if (isCurrent && ref?.upstream) menu.push({ label: `Pull from ${ref.upstream}…`, run: () => pullDialog(ref) })
+  if (remotes.length) menu.push({ label: 'Push…', run: () => pushDialog(name, ref) })
+  menu.push(
+    { label: 'Create branch from here…', run: () => createBranchDialog(item.h, name) },
+    { label: 'Rename…', run: () => renameDialog(name) },
+    { label: 'Delete…', danger: true, disabled: isCurrent, run: () => deleteBranchDialog(name) }
+  )
+  for (const remote of ref?.syncedRemotes ?? []) {
+    menu.push('-', { label: `Delete ${remote}/${name} from ${remote}…`, danger: true, run: () => deleteRemoteBranchDialog(`${remote}/${name}`) })
+  }
+  menu.push('-', { label: 'Copy branch name', run: () => copy(name) })
+  return menu
+}
+
+function remoteBranchMenu(full, item) {
+  const cur = headLabel()
+  const local = full.slice(full.indexOf('/') + 1)
+  const exists = state.data.refs.some((r) => r.type === 'head' && r.name === local)
+  return [
+    { title: `Remote branch ${full}` },
+    exists
+      ? { label: `Checkout ${local}`, disabled: currentName() === local, run: () => runAction('checkout', { branch: local }, `Switched to ${local}`) }
+      : { label: `Checkout as local ${local}`, run: () => runAction('checkoutRemote', { local, remoteBranch: full }, `Switched to new branch ${local}`) },
+    { label: 'Checkout as new branch…', run: () => checkoutRemoteDialog(full) },
+    { label: `Merge into ${cur}…`, run: () => mergeDialog(full, full) },
+    { label: `Rebase ${cur} onto ${full}…`, run: () => rebaseDialog(full, full) },
+    { label: 'Create branch from here…', run: () => createBranchDialog(item.h, full) },
+    '-',
+    { label: `Delete from ${full.split('/')[0]}…`, danger: true, run: () => deleteRemoteBranchDialog(full) },
+    '-',
+    { label: 'Copy branch name', run: () => copy(full) }
+  ]
+}
+
+function tagMenu(name, item) {
+  const remotes = state.data.remotes
+  return [
+    { title: `Tag ${name}` },
+    { label: 'Checkout (detached HEAD)', run: () => checkoutDetachedDialog(name, name) },
+    { label: `Merge into ${headLabel()}…`, run: () => mergeDialog(name, name) },
+    { label: 'Create branch from here…', run: () => createBranchDialog(item.h, name) },
+    '-',
+    ...(remotes.length ? [{ label: 'Push tag…', run: () => pushTagDialog(name) }] : []),
+    { label: 'Delete tag…', danger: true, run: () => deleteTagDialog(name) },
+    ...(remotes.length ? [{ label: 'Delete tag from remote…', danger: true, run: () => deleteRemoteTagDialog(name) }] : []),
+    '-',
+    { label: 'Copy tag name', run: () => copy(name) }
+  ]
+}
+
+function worktreeMenu() {
+  return [
+    { title: 'Uncommitted changes' },
+    {
+      label: 'Stash changes (including untracked)',
+      run: () => runAction('stash', {}, 'Changes stashed')
+    },
+    {
+      label: 'Pop latest stash',
+      disabled: !state.data.stashes.length,
+      run: () => runAction('stashPop', {}, 'Stash applied')
+    }
+  ]
+}
+
+function openMenu(items, px, py) {
+  const m = els.menu
+  m.innerHTML = ''
+  for (const it of items) {
+    if (it === '-') {
+      m.appendChild(document.createElement('hr'))
+    } else if (it.title) {
+      const t = document.createElement('div')
+      t.className = 'title'
+      t.textContent = it.title
+      m.appendChild(t)
+    } else {
+      const b = document.createElement('button')
+      b.innerHTML = `<span>${esc(it.label)}</span>${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ''}`
+      if (it.danger) b.classList.add('danger')
+      b.disabled = Boolean(it.disabled)
+      b.addEventListener('click', () => {
+        closeMenu()
+        it.run()
+      })
+      m.appendChild(b)
+    }
+  }
+  m.classList.remove('hidden')
+  const r = m.getBoundingClientRect()
+  m.style.left = `${Math.max(4, Math.min(px, window.innerWidth - r.width - 4))}px`
+  m.style.top = `${Math.max(4, py + r.height > window.innerHeight - 4 ? py - r.height : py)}px`
+  m.querySelector('button:not(:disabled)')?.focus({ preventScroll: true })
+}
+function closeMenu() {
+  els.menu.classList.add('hidden')
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!els.menu.contains(e.target)) closeMenu()
+})
+els.menu.addEventListener('keydown', (e) => {
+  const buttons = [...els.menu.querySelectorAll('button:not(:disabled)')]
+  const i = buttons.indexOf(document.activeElement)
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    buttons[(i + 1) % buttons.length]?.focus()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    buttons[(i - 1 + buttons.length) % buttons.length]?.focus()
+  }
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!els.menu.classList.contains('hidden')) closeMenu()
+    else if (!els.modal.classList.contains('hidden')) closeModal()
+  }
+})
+window.addEventListener('blur', closeMenu)
+
+// ---------- dialogs ----------
+function closeModal() {
+  els.modal.classList.add('hidden')
+  els.modal.innerHTML = ''
+  els.graph.focus({ preventScroll: true })
+}
+
+/**
+ * A confirmation dialog for one git action. `fields` collect input; `build(values)` turns them into
+ * `{ action, args }`; the exact command is previewed by the worker as the person types.
+ */
+function confirmAction({ title, text = '', warn = '', fields = [], danger = false, confirmLabel = 'Run', build, success }) {
+  const m = els.modal
+  m.innerHTML = `<form class="modal" novalidate>
+    <h3>${esc(title)}</h3>
+    ${text ? `<p>${text}</p>` : ''}
+    ${warn ? `<p class="warn">${warn}</p>` : ''}
+    ${fields.map(fieldHtml).join('')}
+    <div class="cmd" id="cmd-preview"></div>
+    <div class="error" id="dlg-error"></div>
+    <div class="actions">
+      <button type="button" class="btn" data-cancel>Cancel</button>
+      <button type="submit" class="btn ${danger ? 'danger' : 'primary'}" id="dlg-ok">${esc(confirmLabel)}</button>
+    </div>
+  </form>`
+  m.classList.remove('hidden')
+  const form = m.querySelector('form')
+  const values = () => {
+    const v = {}
+    for (const f of fields) {
+      const el = form.elements.namedItem(f.key)
+      v[f.key] = f.type === 'check' ? el.checked : el.value.trim()
+    }
+    return v
+  }
+  let previewSeq = 0
+  const preview = async () => {
+    const seq = ++previewSeq
+    let spec
+    try {
+      spec = build(values())
+    } catch (e) {
+      $('cmd-preview').textContent = ''
+      $('dlg-error').textContent = e.message
+      return
+    }
+    const res = await request('git.preview', spec, 10000).catch((e) => ({ ok: false, error: { message: e.message } }))
+    if (seq !== previewSeq) return
+    $('cmd-preview').textContent = res.ok ? res.commands.join('\n') : ''
+    $('dlg-error').textContent = res.ok ? '' : res.error.message
+    $('dlg-ok').disabled = !res.ok
+  }
+  form.addEventListener('input', () => {
+    clearTimeout(preview.t)
+    preview.t = setTimeout(preview, 120)
+  })
+  form.querySelector('[data-cancel]').addEventListener('click', closeModal)
+  m.addEventListener('pointerdown', (e) => {
+    if (e.target === m) closeModal()
+  }, { once: true })
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const spec = build(values())
+    const ok = $('dlg-ok')
+    ok.disabled = true
+    ok.textContent = 'Running…'
+    const res = await request('git.action', spec, 115000).catch((err) => ({ ok: false, error: { message: err.message } }))
+    if (res.ok) {
+      closeModal()
+      toast(typeof success === 'function' ? success(values()) : success || 'Done')
+      load()
+    } else {
+      showOutput(title, res.error?.message || 'Failed')
+      load()
+    }
+  })
+  preview()
+  const first = form.querySelector('input[type=text],textarea,select')
+  ;(first || $('dlg-ok')).focus()
+  if (first?.select) first.select()
+}
+
+function fieldHtml(f) {
+  if (f.type === 'check') {
+    return `<label class="check"><input type="checkbox" name="${f.key}" ${f.value ? 'checked' : ''}/><span>${esc(f.label)}${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</span></label>`
+  }
+  if (f.type === 'select') {
+    return `<label class="field"><span>${esc(f.label)}</span><select name="${f.key}">${f.options
+      .map((o) => `<option value="${esc(o.value)}" ${o.value === f.value ? 'selected' : ''}>${esc(o.label)}</option>`)
+      .join('')}</select></label>`
+  }
+  if (f.type === 'textarea') {
+    return `<label class="field"><span>${esc(f.label)}</span><textarea name="${f.key}" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea></label>`
+  }
+  return `<label class="field"><span>${esc(f.label)}</span><input type="text" name="${f.key}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" spellcheck="false" autocomplete="off"/></label>`
+}
+
+function showOutput(title, output) {
+  els.modal.innerHTML = `<div class="modal"><h3>${esc(title)} failed</h3><pre class="output">${esc(output)}</pre>
+    <div class="actions"><button class="btn" id="diag-out">Diagnostics</button><button class="btn" id="copy-out">Copy</button><button class="btn primary" id="close-out">Close</button></div></div>`
+  els.modal.classList.remove('hidden')
+  $('close-out').addEventListener('click', closeModal)
+  $('diag-out').addEventListener('click', openDiagnostics)
+  $('copy-out').addEventListener('click', () => copy(output))
+  $('close-out').focus()
+}
+
+async function runAction(action, args, success) {
+  toast('Running…')
+  const res = await request('git.action', { action, args }, 115000).catch((e) => ({ ok: false, error: { message: e.message } }))
+  if (res.ok) toast(success)
+  else showOutput(action, res.error?.message || 'Failed')
+  load()
+}
+
+const dirtyNote = () =>
+  state.data.uncommitted.total > 0 ? `You have ${state.data.uncommitted.total} uncommitted change(s).` : ''
+
+function checkoutDetachedDialog(target, label) {
+  confirmAction({
+    title: `Checkout ${label}?`,
+    text: 'HEAD will be detached at this commit. Create a branch to keep new commits.',
+    warn: dirtyNote(),
+    confirmLabel: 'Checkout',
+    build: () => ({ action: 'checkoutDetached', args: { target } }),
+    success: `HEAD is now at ${label}`
+  })
+}
+
+function createBranchDialog(target, suggestion = '') {
+  confirmAction({
+    title: 'Create branch',
+    text: `From <code>${esc(target.length === 40 ? shortSha(target) : target)}</code>`,
+    fields: [
+      { type: 'text', key: 'name', label: 'Branch name', value: suggestion && !suggestion.includes('/') ? `${suggestion}-copy` : '', placeholder: 'feature/my-change' },
+      { type: 'check', key: 'checkout', label: 'Check it out', value: true }
+    ],
+    confirmLabel: 'Create',
+    build: (v) => {
+      if (!v.name) throw new Error('Enter a branch name')
+      return { action: 'createBranch', args: { name: v.name, target, checkout: v.checkout } }
+    },
+    success: (v) => `Created ${v.name}`
+  })
+}
+
+function createTagDialog(target) {
+  confirmAction({
+    title: 'Create tag',
+    text: `At <code>${shortSha(target)}</code>`,
+    fields: [
+      { type: 'text', key: 'name', label: 'Tag name', placeholder: 'v1.2.0' },
+      { type: 'textarea', key: 'message', label: 'Message (makes an annotated tag; leave empty for a lightweight one)' }
+    ],
+    confirmLabel: 'Create',
+    build: (v) => {
+      if (!v.name) throw new Error('Enter a tag name')
+      return { action: 'createTag', args: { name: v.name, target, message: v.message || undefined } }
+    },
+    success: (v) => `Tagged ${v.name}`
+  })
+}
+
+function mergeDialog(target, label) {
+  confirmAction({
+    title: `Merge ${label} into ${headLabel()}`,
+    warn: dirtyNote(),
+    fields: [
+      { type: 'check', key: 'noFf', label: 'Always create a merge commit (--no-ff)', value: true },
+      { type: 'check', key: 'squash', label: 'Squash (stage the changes without committing)', value: false }
+    ],
+    confirmLabel: 'Merge',
+    build: (v) => ({ action: 'merge', args: { target, noFf: v.noFf, squash: v.squash } }),
+    success: `Merged ${label}`
+  })
+}
+
+function rebaseDialog(target, label) {
+  confirmAction({
+    title: `Rebase ${headLabel()} onto ${label}`,
+    text: 'Commits on the current branch are replayed on top of the target. Their SHAs change; branches already pushed will need a force push.',
+    warn: dirtyNote(),
+    confirmLabel: 'Rebase',
+    build: () => ({ action: 'rebase', args: { target } }),
+    success: `Rebased onto ${label}`
+  })
+}
+
+function cherryPickDialog(c, merge) {
+  confirmAction({
+    title: `Cherry-pick ${shortSha(c.h)} onto ${headLabel()}`,
+    text: esc(c.s),
+    fields: [
+      { type: 'check', key: 'noCommit', label: 'Stage the changes without committing (--no-commit)', value: false }
+    ],
+    confirmLabel: 'Cherry-pick',
+    build: (v) => ({ action: 'cherryPick', args: { target: c.h, merge, noCommit: v.noCommit } }),
+    success: 'Cherry-picked'
+  })
+}
+
+function revertDialog(c, merge) {
+  confirmAction({
+    title: `Revert ${shortSha(c.h)}`,
+    text: `Creates a new commit on ${esc(headLabel())} that undoes “${esc(c.s)}”.${merge ? ' Merge commits are reverted against their first parent.' : ''}`,
+    confirmLabel: 'Revert',
+    build: () => ({ action: 'revert', args: { target: c.h, merge } }),
+    success: 'Reverted'
+  })
+}
+
+function resetDialog(c) {
+  const confirm = () =>
+    confirmAction({
+      title: `Reset ${headLabel()} to ${shortSha(c.h)}`,
+      text: esc(c.s),
+      fields: [
+        {
+          type: 'select',
+          key: 'mode',
+          label: 'Mode',
+          value: 'mixed',
+          options: [
+            { value: 'soft', label: 'Soft — keep changes staged' },
+            { value: 'mixed', label: 'Mixed — keep changes in the working tree' },
+            { value: 'hard', label: 'Hard — discard all changes (cannot be undone)' }
+          ]
+        }
+      ],
+      warn: 'Commits after this one leave the branch. Hard mode also deletes uncommitted work.',
+      danger: true,
+      confirmLabel: 'Reset',
+      build: (v) => ({ action: 'reset', args: { target: c.h, mode: v.mode } }),
+      success: (v) => `Reset (${v.mode}) to ${shortSha(c.h)}`
+    })
+  confirm()
+}
+
+function pullDialog(ref) {
+  confirmAction({
+    title: `Pull ${ref.name} from ${ref.upstream}`,
+    warn: dirtyNote(),
+    fields: [
+      {
+        type: 'select',
+        key: 'how',
+        label: 'Strategy',
+        value: 'ff',
+        options: [
+          { value: 'ff', label: 'Fast-forward only' },
+          { value: 'merge', label: 'Merge' },
+          { value: 'rebase', label: 'Rebase' }
+        ]
+      }
+    ],
+    confirmLabel: 'Pull',
+    build: (v) => ({ action: 'pull', args: { ffOnly: v.how === 'ff', rebase: v.how === 'rebase' } }),
+    success: 'Pulled'
+  })
+}
+
+function pushDialog(name, ref) {
+  const remotes = state.data.remotes
+  const upstreamRemote = ref?.upstream ? ref.upstream.split('/')[0] : null
+  const def = upstreamRemote && remotes.includes(upstreamRemote) ? upstreamRemote : remotes.includes('origin') ? 'origin' : remotes[0]
+  confirmAction({
+    title: `Push ${name}`,
+    fields: [
+      { type: 'select', key: 'remote', label: 'Remote', value: def, options: remotes.map((r) => ({ value: r, label: r })) },
+      { type: 'check', key: 'setUpstream', label: 'Set as upstream (-u)', value: !ref?.upstream },
+      { type: 'check', key: 'forceWithLease', label: 'Force with lease', hint: 'Overwrites the remote branch if nobody else pushed to it since your last fetch.', value: false }
+    ],
+    confirmLabel: 'Push',
+    build: (v) => ({ action: 'pushBranch', args: { name, remote: v.remote, setUpstream: v.setUpstream, forceWithLease: v.forceWithLease } }),
+    success: (v) => `Pushed ${name} to ${v.remote}`
+  })
+}
+
+function renameDialog(name) {
+  confirmAction({
+    title: `Rename ${name}`,
+    fields: [{ type: 'text', key: 'to', label: 'New name', value: name }],
+    confirmLabel: 'Rename',
+    build: (v) => {
+      if (!v.to || v.to === name) throw new Error('Enter a new name')
+      return { action: 'renameBranch', args: { from: name, to: v.to } }
+    },
+    success: (v) => `Renamed to ${v.to}`
+  })
+}
+
+function deleteBranchDialog(name) {
+  confirmAction({
+    title: `Delete branch ${name}?`,
+    fields: [{ type: 'check', key: 'force', label: 'Force delete even if not merged (-D)', value: false }],
+    danger: true,
+    confirmLabel: 'Delete',
+    build: (v) => ({ action: 'deleteBranch', args: { name, force: v.force } }),
+    success: `Deleted ${name}`
+  })
+}
+
+function deleteRemoteBranchDialog(full) {
+  const slash = full.indexOf('/')
+  const remote = full.slice(0, slash)
+  const name = full.slice(slash + 1)
+  confirmAction({
+    title: `Delete ${name} from ${remote}?`,
+    warn: 'This removes the branch on the remote server for everyone.',
+    danger: true,
+    confirmLabel: 'Delete remote branch',
+    build: () => ({ action: 'deleteRemoteBranch', args: { remote, name } }),
+    success: `Deleted ${full}`
+  })
+}
+
+function checkoutRemoteDialog(full) {
+  confirmAction({
+    title: `Checkout ${full} as a new branch`,
+    fields: [{ type: 'text', key: 'local', label: 'Local branch name', value: full.slice(full.indexOf('/') + 1) }],
+    confirmLabel: 'Checkout',
+    build: (v) => {
+      if (!v.local) throw new Error('Enter a branch name')
+      return { action: 'checkoutRemote', args: { local: v.local, remoteBranch: full } }
+    },
+    success: (v) => `Switched to ${v.local}`
+  })
+}
+
+function remoteField() {
+  const remotes = state.data.remotes
+  return { type: 'select', key: 'remote', label: 'Remote', value: remotes.includes('origin') ? 'origin' : remotes[0], options: remotes.map((r) => ({ value: r, label: r })) }
+}
+
+function pushTagDialog(name) {
+  confirmAction({
+    title: `Push tag ${name}`,
+    fields: [remoteField()],
+    confirmLabel: 'Push',
+    build: (v) => ({ action: 'pushTag', args: { name, remote: v.remote } }),
+    success: (v) => `Pushed ${name} to ${v.remote}`
+  })
+}
+
+function deleteTagDialog(name) {
+  confirmAction({
+    title: `Delete tag ${name}?`,
+    text: 'Deletes the local tag only.',
+    danger: true,
+    confirmLabel: 'Delete',
+    build: () => ({ action: 'deleteTag', args: { name } }),
+    success: `Deleted tag ${name}`
+  })
+}
+
+function deleteRemoteTagDialog(name) {
+  confirmAction({
+    title: `Delete tag ${name} from remote?`,
+    fields: [remoteField()],
+    danger: true,
+    confirmLabel: 'Delete remote tag',
+    build: (v) => ({ action: 'deleteRemoteTag', args: { name, remote: v.remote } }),
+    success: `Deleted remote tag ${name}`
+  })
+}
+
+// ---------- diagnostics ----------
+function panelSection() {
+  return [
+    '',
+    '## Panel',
+    `host API: ${orca.api ? `${orca.api.major}.${orca.api.minor}` : 'unknown'}`,
+    `locale: ${orca.locale ?? navigator.language}`,
+    `theme: ${document.documentElement.classList.contains('dark') ? 'dark' : 'light'}`,
+    `size: ${window.innerWidth}x${window.innerHeight}`,
+    `options: ${JSON.stringify(state.options)}`,
+    `loaded: ${state.data ? `${state.data.commits.length} commits, ${state.data.refs.length} refs, hasMore=${state.data.hasMore}, lanes=${state.layout?.maxWidth}` : 'nothing'}`,
+    '',
+    '## Panel events (newest last)',
+    panelLog.length ? panelLog.join('\n') : '(none)'
+  ].join('\n')
+}
+
+function showReport(title, text) {
+  els.modal.innerHTML = `<div class="modal wide"><h3>${esc(title)}</h3>
+    <p>Copy this and paste it into your bug report or chat. It includes host names and paths, but no keys or passwords.</p>
+    <pre class="output report">${esc(text)}</pre>
+    <div class="actions"><button class="btn" id="save-report">Save…</button><button class="btn" id="copy-report">Copy</button><button class="btn primary" id="close-report">Close</button></div></div>`
+  els.modal.classList.remove('hidden')
+  $('close-report').addEventListener('click', closeModal)
+  $('copy-report').addEventListener('click', () => copy(text))
+  $('save-report').addEventListener('click', async () => {
+    try {
+      const r = await orca.files.saveAs({ suggestedName: 'remote-git-graph-diagnostics.txt', mimeType: 'text/plain', data: text })
+      if (r.status === 'saved') toast('Saved')
+    } catch (e) {
+      toast(`Save failed: ${e.message}`, 'error')
+    }
+  })
+  if (!orca.files) $('save-report').remove()
+  $('copy-report').focus()
+}
+
+async function openDiagnostics() {
+  closeMenu()
+  els.modal.innerHTML = `<div class="modal"><h3>Running diagnostics…</h3><p>Checking settings, the workspace, SSH and git on the host. This can take up to a minute.</p></div>`
+  els.modal.classList.remove('hidden')
+  let text
+  try {
+    const res = await request('diag.run', {}, 110000)
+    text = res.text
+  } catch (e) {
+    // The worker did not answer at all: report what the panel knows.
+    text = `# Remote Git Graph diagnostics\nThe worker did not answer diag.run: [${e.code ?? '?'}] ${e.message}`
+  }
+  showReport('Diagnostics', `${text}\n${panelSection()}`)
+}
+
+async function openActivityLog() {
+  let text
+  try {
+    text = (await request('diag.log', {}, 10000)).text
+  } catch (e) {
+    text = `The worker did not answer diag.log: [${e.code ?? '?'}] ${e.message}`
+  }
+  showReport('Recent activity', `## Worker\n${text}\n${panelSection()}`)
+}
+
+// ---------- toolbar ----------
+els.refresh.addEventListener('click', () => load())
+els.fetch.addEventListener('click', async () => {
+  els.fetch.classList.add('busy')
+  const res = await request('git.action', { action: 'fetch', args: {} }, 115000).catch((e) => ({ ok: false, error: { message: e.message } }))
+  els.fetch.classList.remove('busy')
+  if (res.ok) toast('Fetched')
+  else showOutput('Fetch', res.error?.message || 'Failed')
+  load()
+})
+
+els.options.addEventListener('click', (e) => {
+  const o = state.options
+  const check = (on) => (on ? '✓ ' : ' ')
+  const r = els.options.getBoundingClientRect()
+  const set = (patch, reload = true) => {
+    Object.assign(state.options, patch)
+    saveOptions()
+    if (reload) load({ reset: true })
+    else render()
+  }
+  openMenu(
+    [
+      { title: 'Show' },
+      { label: `${check(o.scope === 'all')}All branches`, run: () => set({ scope: 'all' }) },
+      { label: `${check(o.scope === 'current')}Current branch only`, run: () => set({ scope: 'current' }) },
+      '-',
+      { label: `${check(o.showRemotes)}Remote branches`, disabled: o.scope === 'current', run: () => set({ showRemotes: !o.showRemotes }) },
+      { label: `${check(o.showTags)}Tags`, disabled: o.scope === 'current', run: () => set({ showTags: !o.showTags }) },
+      '-',
+      { label: `${check(o.showMeta)}Author, SHA and date`, run: () => set({ showMeta: !o.showMeta }, false) },
+      { label: `${check(o.dateMode === 'relative')}Relative dates`, run: () => set({ dateMode: o.dateMode === 'relative' ? 'absolute' : 'relative' }, false) },
+      '-',
+      { label: 'Diagnostics…', run: openDiagnostics },
+      { label: 'Recent activity log…', run: openActivityLog }
+    ],
+    r.right - 210,
+    r.bottom + 2
+  )
+  e.stopPropagation()
+})
+
+// ---------- search ----------
+function applySearch(jump = true) {
+  const q = state.search.toLowerCase()
+  if (!q) {
+    state.matches = []
+    state.matchSet = null
+    els.searchCount.textContent = ''
+    return
+  }
+  const matches = []
+  state.items.forEach((c, i) => {
+    if (c.virtual) return
+    const refs = state.refsBySha.get(c.h)
+    const refNames = refs ? [...refs.heads, ...refs.remotes, ...refs.tags].map((r) => r.name).join(' ') : ''
+    const hay = `${c.s}\n${c.an}\n${c.ae}\n${refNames}`.toLowerCase()
+    if (hay.includes(q) || c.h.startsWith(q)) matches.push(i)
+  })
+  state.matches = matches
+  state.matchSet = new Set(matches)
+  if (jump) state.matchIndex = matches.length ? 0 : -1
+  else state.matchIndex = Math.min(state.matchIndex, matches.length - 1)
+  els.searchCount.textContent = matches.length ? `${state.matchIndex + 1}/${matches.length}` : '0'
+  if (jump && matches.length) select(matches[0], { details: false })
+}
+
+els.search.addEventListener('input', () => {
+  state.search = els.search.value.trim()
+  applySearch(true)
+  render()
+})
+els.search.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && state.matches.length) {
+    e.preventDefault()
+    const n = state.matches.length
+    state.matchIndex = (state.matchIndex + (e.shiftKey ? n - 1 : 1)) % n
+    els.searchCount.textContent = `${state.matchIndex + 1}/${n}`
+    select(state.matches[state.matchIndex])
+  } else if (e.key === 'Escape') {
+    els.search.value = ''
+    state.search = ''
+    applySearch(false)
+    render()
+  }
+})
+
+// ---------- auto refresh ----------
+async function poll() {
+  if (document.visibilityState === 'hidden' || state.loading || !els.modal.classList.contains('hidden')) return
+  try {
+    const res = await request('graph.fingerprint', {}, 25000)
+    if (!res.ok) return
+    if (state.fingerprint !== null && res.key !== state.fingerprint) load()
+    state.fingerprint = res.key
+  } catch {}
+}
+
+let pollTimer = null
+async function startPolling() {
+  let seconds = 10
+  let pageSize = 300
+  try {
+    const s = await orca.settings.get()
+    if (typeof s.autoRefreshSeconds === 'number') seconds = s.autoRefreshSeconds
+    if (typeof s.pageSize === 'number') pageSize = s.pageSize
+  } catch {}
+  state.pageSize = Math.min(Math.max(pageSize, 50), 3000)
+  clearInterval(pollTimer)
+  if (seconds > 0) pollTimer = setInterval(poll, Math.max(3, seconds) * 1000)
+}
+
+// ---------- start ----------
+async function start() {
+  await startPolling()
+  state.limit = state.pageSize
+  try {
+    orca.settings.onDidChange(() => startPolling().then(() => load()))
+  } catch {}
+  try {
+    // Fires once right away with the current workspace, then on every focus change.
+    orca.on('workspace.changed', () => {
+      state.fingerprint = null
+      load({ reset: true })
+    })
+  } catch {
+    load({ reset: true })
+  }
+  // In case the subscription is refused or slow, load anyway.
+  setTimeout(() => {
+    if (!state.data && !state.loading && state.generation === 0) load({ reset: true })
+  }, 1500)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') poll()
+  })
+  els.graph.focus({ preventScroll: true })
+}
+
+start()
