@@ -7,7 +7,10 @@
   </head>
   <body class="diff-body">
     <header class="diff-head" id="head"></header>
-    <main class="diff-main" id="main"><p class="diff-empty">Loading diff…</p></main>
+    <div class="diff-area">
+      <main class="diff-main" id="main"><p class="diff-empty">Loading diff…</p></main>
+      <div class="ruler" id="ruler" title="Changes in this file"><div class="ruler-marks" id="ruler-marks"></div><div class="ruler-thumb" id="ruler-thumb"></div></div>
+    </div>
     <div class="toast hidden" id="toast"></div>
     <textarea id="clip" class="clip" aria-hidden="true" tabindex="-1"></textarea>
     <script type="module" src="diff.js"></script>

@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "remote-git-graph",
   "name": "Remote Git Graph",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A readable Git graph with right-click Git actions for the focused workspace, including workspaces on an `orca serve` host, read over your own SSH.",
   "license": "MIT",
   "repository": "https://github.com/heychs/orca-git-graph",

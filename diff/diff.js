@@ -1,7 +1,16 @@
 // Read-only diff viewer for `.gitgraphdiff` snapshots written by the worker.
+import { alignBlock, highlightPair } from './intraline.js'
 const orca = window.orca
 const $ = (id) => document.getElementById(id)
-const els = { head: $('head'), main: $('main'), toast: $('toast'), clip: $('clip') }
+const els = {
+  head: $('head'),
+  main: $('main'),
+  toast: $('toast'),
+  clip: $('clip'),
+  ruler: $('ruler'),
+  marks: $('ruler-marks'),
+  thumb: $('ruler-thumb')
+}
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -72,20 +81,6 @@ export function parsePatch(text) {
   return files
 }
 
-/** Highlights what changed inside a replaced line: the part between the common prefix and suffix. */
-function intraline(oldText, newText) {
-  let p = 0
-  const max = Math.min(oldText.length, newText.length)
-  while (p < max && oldText[p] === newText[p]) p++
-  let s = 0
-  while (s < max - p && oldText[oldText.length - 1 - s] === newText[newText.length - 1 - s]) s++
-  // Lines that share almost nothing read better without a highlight.
-  if (p + s < Math.min(oldText.length, newText.length) * 0.3) return null
-  const mark = (t) =>
-    `${esc(t.slice(0, p))}<mark>${esc(t.slice(p, t.length - s))}</mark>${esc(t.slice(t.length - s))}`
-  return [mark(oldText), mark(newText)]
-}
-
 /** Groups a hunk into context lines and change blocks (removed lines followed by added ones). */
 function blocks(lines) {
   const out = []
@@ -123,13 +118,23 @@ function renderUnified(hunks) {
         rows.push(`<tr class="ctx">${td('ln', num(l.a))}${td('ln', num(l.b))}${td('sign', '')}${td('code', esc(l.text))}</tr>`)
         continue
       }
-      const pairs = bl.del.length === bl.add.length ? bl.del.map((d, k) => intraline(d.text, bl.add[k].text)) : []
-      bl.del.forEach((l, k) => {
-        rows.push(`<tr class="del">${td('ln', num(l.a))}${td('ln', '')}${td('sign', '−')}${td('code', pairs[k] ? pairs[k][0] : esc(l.text))}</tr>`)
-      })
-      bl.add.forEach((l, k) => {
-        rows.push(`<tr class="add">${td('ln', '')}${td('ln', num(l.b))}${td('sign', '+')}${td('code', pairs[k] ? pairs[k][1] : esc(l.text))}</tr>`)
-      })
+      // Removed lines first, then added ones (as git prints them), each with the characters that
+      // changed against the line it was paired with.
+      const marked = new Map()
+      for (const r of alignBlock(bl.del, bl.add)) {
+        if (!r.paired) continue
+        const h = highlightPair(r.del.text, r.add.text, esc)
+        if (h) {
+          marked.set(r.del, h[0])
+          marked.set(r.add, h[1])
+        }
+      }
+      for (const l of bl.del) {
+        rows.push(`<tr class="del">${td('ln', num(l.a))}${td('ln', '')}${td('sign', '−')}${td('code', marked.get(l) ?? esc(l.text))}</tr>`)
+      }
+      for (const l of bl.add) {
+        rows.push(`<tr class="add">${td('ln', '')}${td('ln', num(l.b))}${td('sign', '+')}${td('code', marked.get(l) ?? esc(l.text))}</tr>`)
+      }
     }
   }
   return `<table class="diff unified${prefs.wrap ? ' wrap' : ''}"><colgroup><col class="c-ln"><col class="c-ln"><col class="c-sign"><col></colgroup><tbody>${rows.join('')}</tbody></table>`
@@ -147,18 +152,17 @@ function renderSplit(hunks) {
         rows.push(`<tr class="ctx">${td('ln', num(l.a))}${td('code', esc(l.text))}${td('ln', num(l.b))}${td('code', esc(l.text))}</tr>`)
         continue
       }
-      const n = Math.max(bl.del.length, bl.add.length)
-      for (let k = 0; k < n; k++) {
-        const d = bl.del[k]
-        const ad = bl.add[k]
-        const pair = d && ad ? intraline(d.text, ad.text) : null
+      // Each removed line sits beside the added line it most resembles.
+      for (const r of alignBlock(bl.del, bl.add)) {
+        const pair = r.paired ? highlightPair(r.del.text, r.add.text, esc) : null
         rows.push(
-          `<tr>${side(d, 'del', d ? (pair ? pair[0] : esc(d.text)) : '')}${side(ad, 'add', ad ? (pair ? pair[1] : esc(ad.text)) : '')}</tr>`
+          `<tr>${side(r.del, 'del', r.del ? (pair ? pair[0] : esc(r.del.text)) : '')}${side(r.add, 'add', r.add ? (pair ? pair[1] : esc(r.add.text)) : '')}</tr>`
         )
       }
     }
   }
-  return `<table class="diff split${prefs.wrap ? ' wrap' : ''}"><colgroup><col class="c-ln"><col class="c-half"><col class="c-ln"><col class="c-half"></colgroup><tbody>${rows.join('')}</tbody></table>`
+  // Two fixed half-width columns can't scroll sideways one at a time, so split view always wraps.
+  return `<table class="diff split wrap"><colgroup><col class="c-ln"><col class="c-half"><col class="c-ln"><col class="c-half"></colgroup><tbody>${rows.join('')}</tbody></table>`
 }
 
 function relTime(sec) {
@@ -194,25 +198,101 @@ function render() {
         <button data-layout="split" class="${prefs.layout === 'split' ? 'on' : ''}">Split</button>
       </div>
       <label class="chk${s.patchFull ? '' : ' disabled'}" title="${s.patchFull ? 'Show the whole file around the changes' : 'File too large for full view'}"><input type="checkbox" data-opt="full" ${useFull ? 'checked' : ''} ${s.patchFull ? '' : 'disabled'}/> Full file</label>
-      <label class="chk"><input type="checkbox" data-opt="wrap" ${prefs.wrap ? 'checked' : ''}/> Wrap</label>
+      <label class="chk${prefs.layout === 'split' ? ' disabled' : ''}" title="${prefs.layout === 'split' ? 'Split view always wraps long lines' : 'Wrap long lines'}"><input type="checkbox" data-opt="wrap" ${prefs.wrap || prefs.layout === 'split' ? 'checked' : ''} ${prefs.layout === 'split' ? 'disabled' : ''}/> Wrap</label>
       <button class="link" data-copy="${esc(s.path)}">Copy path</button>
     </div>`
 
   if (!file) {
+    els.ruler.classList.add('hidden')
     els.main.innerHTML = `<p class="diff-empty">No changes to this file in this commit${s.merge ? ' against its first parent' : ''}.</p>`
     return
   }
   if (file.binary) {
+    els.ruler.classList.add('hidden')
     els.main.innerHTML = `<p class="diff-empty">Binary file — no text diff.</p>`
     return
   }
   if (!file.hunks.length) {
+    els.ruler.classList.add('hidden')
     els.main.innerHTML = `<p class="diff-empty">${esc(file.header.filter((h) => /^(rename|similarity|new file|deleted file|old mode|new mode)/.test(h)).join('\n') || 'No content changes.')}</p>`
     return
   }
   const body = prefs.layout === 'split' ? renderSplit(file.hunks) : renderUnified(file.hunks)
   els.main.innerHTML = `${s.truncated ? '<p class="diff-note">This diff is very large; only the first part is shown.</p>' : ''}${body}`
+  drawRuler()
 }
+
+// ---------- overview ruler ----------
+// A strip beside the scrollbar with a mark for every removed (left lane) and added (right lane)
+// stretch of lines, and a box for what is on screen; click or drag it to jump.
+
+function drawRuler() {
+  const table = els.main.querySelector('table.diff')
+  els.marks.innerHTML = ''
+  els.ruler.classList.toggle('hidden', !table)
+  if (!table) return
+  const total = els.main.scrollHeight || 1
+  const H = els.ruler.clientHeight
+  const segments = []
+  const add = (kind, top, height) => {
+    const last = segments[segments.length - 1]
+    // Merge touching rows of the same kind into one mark.
+    if (last && last.kind === kind && top <= last.top + last.height + 1) last.height = top + height - last.top
+    else segments.push({ kind, top, height })
+  }
+  const base = table.offsetTop
+  for (const tr of table.rows) {
+    const top = base + tr.offsetTop
+    const h = tr.offsetHeight
+    if (tr.classList.contains('del') || tr.querySelector('td.code.del')) add('del', top, h)
+    if (tr.classList.contains('add') || tr.querySelector('td.code.add')) add('add', top, h)
+  }
+  els.marks.innerHTML = segments
+    .map((sg) => {
+      const top = (sg.top / total) * H
+      const height = Math.max(4, (sg.height / total) * H)
+      return `<div class="mark ${sg.kind}" style="top:${top.toFixed(1)}px;height:${height.toFixed(1)}px"></div>`
+    })
+    .join('')
+  drawThumb()
+}
+
+function drawThumb() {
+  const total = els.main.scrollHeight || 1
+  const H = els.ruler.clientHeight
+  const visible = els.main.clientHeight
+  if (visible >= total) {
+    els.thumb.style.display = 'none'
+    return
+  }
+  els.thumb.style.display = ''
+  els.thumb.style.top = `${(els.main.scrollTop / total) * H}px`
+  els.thumb.style.height = `${Math.max(12, (visible / total) * H)}px`
+}
+
+function jumpTo(clientY) {
+  const r = els.ruler.getBoundingClientRect()
+  const ratio = Math.min(1, Math.max(0, (clientY - r.top) / r.height))
+  els.main.scrollTop = ratio * els.main.scrollHeight - els.main.clientHeight / 2
+}
+
+els.main.addEventListener('scroll', drawThumb, { passive: true })
+els.ruler.addEventListener('pointerdown', (e) => {
+  els.ruler.setPointerCapture(e.pointerId)
+  jumpTo(e.clientY)
+  const move = (ev) => jumpTo(ev.clientY)
+  const up = () => {
+    els.ruler.removeEventListener('pointermove', move)
+    els.ruler.removeEventListener('pointerup', up)
+  }
+  els.ruler.addEventListener('pointermove', move)
+  els.ruler.addEventListener('pointerup', up)
+})
+let rulerFrame = 0
+new ResizeObserver(() => {
+  cancelAnimationFrame(rulerFrame)
+  rulerFrame = requestAnimationFrame(drawRuler)
+}).observe(els.main)
 
 els.head.addEventListener('click', (e) => {
   const b = e.target.closest('[data-layout],[data-copy]')
