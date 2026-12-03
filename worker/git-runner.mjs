@@ -254,3 +254,8 @@ export function splitRemoteOutput(out) {
   }
   return results
 }
+
+/** Runs a POSIX shell script on an SSH target (sent on stdin to `sh -s`). */
+export function runShellScript(target, script, { timeoutMs = 60000 } = {}) {
+  return runRaw(target.sshProgram || 'ssh', [...sshBaseArgs(target), 'sh -s'], timeoutMs, `${script}\nexit 0\n`)
+}

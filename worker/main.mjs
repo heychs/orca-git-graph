@@ -4,6 +4,7 @@ import { resolveSshProgram, runGit as runGitRaw, splitArgs, SshError } from './g
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { createTrace, runDiagnostics } from './diagnostics.mjs'
+import { buildSnapshot, writeSnapshot } from './diff-snapshot.mjs'
 import {
   actionCommands,
   detailCommands,
@@ -288,6 +289,26 @@ export default function activate(orca) {
       const message =
         e?.code === 'capability_denied'
           ? 'Opening files needs the "workspace:write" permission. Approve the update in Settings → Plugins.'
+          : `${e?.code ? `[${e.code}] ` : ''}${e?.message || e}`
+      return { ok: false, error: { kind: e?.code || 'failed', message } }
+    }
+  })
+
+  // Opens one file's change in a commit as a diff tab: snapshot file + the plugin's diff editor.
+  handle('diff.open', async (input = {}, { signal }) => {
+    const { info, target, error } = await resolveTarget()
+    if (error) return { ok: false, info, error }
+    if (!info.workspaceId) return { ok: false, error: { kind: 'no_workspace', message: 'No workspace id to open the diff in.' } }
+    try {
+      const snapshot = await buildSnapshot(target, { sha: input.sha, file: input.path, from: input.from, signal })
+      const rel = await writeSnapshot(target, info.path, snapshot, { signal })
+      trace.add('diff-snapshot', { file: input.path, sha: input.sha, snapshot: rel, bytes: snapshot.patch.length })
+      await orca.host.call('editor.open', { workspaceId: info.workspaceId, path: rel })
+      return { ok: true, snapshot: rel }
+    } catch (e) {
+      const message =
+        e?.code === 'capability_denied'
+          ? 'Opening diffs needs the "workspace:write" permission. Approve the update in Settings → Plugins.'
           : `${e?.code ? `[${e.code}] ` : ''}${e?.message || e}`
       return { ok: false, error: { kind: e?.code || 'failed', message } }
     }

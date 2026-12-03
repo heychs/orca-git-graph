@@ -78,7 +78,9 @@ window.addEventListener('unhandledrejection', (e) => panelTrace('rejection', Str
 async function request(name, input, timeoutMs = 60000) {
   const started = Date.now()
   try {
-    const result = await orca.plugin.request(name, input, { timeoutMs })
+    // Orca accepts only strict JSON both ways: drop undefined fields before sending.
+    const clean = input === undefined ? {} : JSON.parse(JSON.stringify(input))
+    const result = await orca.plugin.request(name, clean, { timeoutMs })
     if (result && result.ok === false && name !== 'git.preview') {
       panelTrace('answer', `${name} ok:false ${JSON.stringify(result.error)}`)
     }
@@ -533,6 +535,7 @@ async function showDetails(sha, quiet = false) {
     return
   }
   const c = res.commit
+  state.detailsSha = c.h
   const [subject, ...rest] = c.body.split('\n')
   const body = rest.join('\n').trim()
   const parents = c.p
@@ -556,10 +559,8 @@ async function showDetails(sha, quiet = false) {
       <div class="kv" style="margin:0 0 4px"><span>${res.files.length}${res.filesTruncated ? '+' : ''} file${res.files.length === 1 ? '' : 's'}</span><b class="num"><span class="add">+${totalAdd}</span> <span class="del">−${totalDel}</span></b></div>
       ${res.files
         .map(
-          (f) => `<div class="file${f.status === 'D' ? ' gone' : ''}" data-file="${esc(f.path)}" title="${esc(
-            f.status === 'D'
-              ? `${f.path}\nDeleted in this commit`
-              : `${f.from ? `${f.from} → ${f.path}` : f.path}\nClick to open the current version`
+          (f) => `<div class="file${f.status === 'D' ? ' gone' : ''}" data-file="${esc(f.path)}"${f.from ? ` data-from="${esc(f.from)}"` : ''} title="${esc(
+            `${f.from ? `${f.from} → ${f.path}` : f.path}\nClick: open the diff · Right-click: more`
           )}">
           <span class="st st-${f.status}">${f.status}</span>
           <span class="path">&lrm;${esc(f.from ? `${f.from} → ${f.path}` : f.path)}</span>
@@ -569,14 +570,46 @@ async function showDetails(sha, quiet = false) {
     </div>`
 }
 
+async function openFileDiff(fileEl) {
+  const res = await request(
+    'diff.open',
+    { sha: state.detailsSha, path: fileEl.dataset.file, from: fileEl.dataset.from || undefined },
+    60000
+  ).catch((err) => ({ ok: false, error: { message: err.message } }))
+  if (!res.ok) showOutput('Open diff', res.error?.message || 'Could not open the diff')
+}
+
+async function openCurrentFile(fileEl) {
+  const res = await request('file.open', { path: fileEl.dataset.file, root: state.data.root }, 15000).catch((err) => ({
+    ok: false,
+    error: { message: err.message }
+  }))
+  if (!res.ok) toast(res.error?.message || 'Could not open the file', 'error')
+}
+
+els.detailsBody.addEventListener('contextmenu', (e) => {
+  const file = e.target.closest('.file[data-file]')
+  if (!file || !state.data) return
+  e.preventDefault()
+  openMenu(
+    [
+      { title: file.dataset.file },
+      { label: 'Open diff', run: () => openFileDiff(file) },
+      { label: 'Open current version', disabled: file.classList.contains('gone'), run: () => openCurrentFile(file) },
+      '-',
+      { label: 'Copy path', run: () => copy(file.dataset.file) }
+    ],
+    e.clientX,
+    e.clientY
+  )
+})
+
 els.detailsBody.addEventListener('click', async (e) => {
   const file = e.target.closest('.file[data-file]')
-  if (file && !file.classList.contains('gone') && state.data) {
-    const res = await request('file.open', { path: file.dataset.file, root: state.data.root }, 15000).catch((err) => ({
-      ok: false,
-      error: { message: err.message }
-    }))
-    if (!res.ok) toast(res.error?.message || 'Could not open the file', 'error')
+  if (file && state.data) {
+    file.classList.add('opening')
+    await openFileDiff(file)
+    file.classList.remove('opening')
     return
   }
   const t = e.target.closest('[data-goto],[data-copy],[data-close]')

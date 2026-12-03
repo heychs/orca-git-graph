@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "remote-git-graph",
   "name": "Remote Git Graph",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A readable Git graph with right-click Git actions for the focused workspace, including workspaces on an `orca serve` host, read over your own SSH.",
   "license": "MIT",
   "repository": "https://github.com/heychs/orca-git-graph",
@@ -77,6 +77,19 @@
         "default": 10,
         "minimum": 0,
         "maximum": 600
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "diff",
+        "title": "Git Graph Diff",
+        "extensions": [
+          ".gitgraphdiff"
+        ],
+        "entry": "diff/index.html",
+        "priority": "default",
+        "contentKind": "text",
+        "frame": "isolated"
       }
     ]
   },

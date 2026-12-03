@@ -37,7 +37,10 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 - stash는 만든 커밋에서 갈라져 나온 네모 노드와 `stash@{n}` 배지로 표시
 - 폭에 따라 작성자/SHA/날짜 열을 자동으로 숨김, 검색 시 일치하지 않는 행은 흐리게 (Enter/Shift+Enter로 이동)
 - 커밋 클릭 시 하단 상세 패널: 메시지 본문, 부모(클릭 이동), 포함 브랜치, 변경 파일과 +/−
-- 변경 파일을 클릭하면 Orca 에디터 탭에서 그 파일의 **현재 버전**이 열림 (커밋 시점 버전이 아님, 삭제된 파일은 제외)
+- 변경 파일을 클릭하면 **그 커밋의 diff가 에디터 탭으로** 열림 (Unified/Split, 전체 파일 보기, 줄바꿈, 바뀐 부분 강조)
+  - 우클릭 메뉴: Open diff / Open current version(현재 작업 트리 버전) / Copy path
+  - diff는 워크스페이스의 `.orca/remote-git-graph-diffs/`에 작은 스냅샷 파일(`.gitgraphdiff`)로 저장되어 열립니다. Orca 플러그인 API에 과거 diff를 직접 여는 기능이 없어서, 원격 서버에서도 동작하는 유일한 방법입니다.
+  - 이 폴더는 저장소의 `info/exclude`에 등록되어 `git status`에 나오지 않고, 최근 40개만 남깁니다. 스냅샷에는 diff 내용이 들어 있으니 민감한 저장소라면 참고하세요.
 
 **우클릭 Git 작업** (실행 전 확인 창에 실제 실행할 `git` 명령을 그대로 보여 줌)
 - 커밋: detached checkout, 브랜치/태그 생성, 현재 브랜치로 merge, rebase, cherry-pick, revert, reset(soft/mixed/hard), SHA·제목 복사

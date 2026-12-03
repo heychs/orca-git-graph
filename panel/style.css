@@ -518,15 +518,12 @@ html:not(.dark) .ref.current {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.file.gone {
-  cursor: default;
-  opacity: 0.6;
-}
-.file.gone:hover {
-  background: transparent;
-}
-.file.gone:hover .path {
+.file.gone .path {
   text-decoration: line-through;
+  opacity: 0.7;
+}
+.file.opening {
+  opacity: 0.5;
 }
 .file .st {
   width: 14px;
