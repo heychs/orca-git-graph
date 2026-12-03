@@ -1,16 +1,18 @@
 :root {
-  --bg: var(--orca-background, #1e1e1e);
-  --fg: var(--orca-foreground, #e6e6e6);
-  --muted: var(--orca-muted-foreground, #9a9a9a);
-  --muted-bg: var(--orca-muted, #2a2a2a);
-  --border: var(--orca-border, #3a3a3a);
-  --accent-bg: var(--orca-accent, #2c3442);
-  --accent-fg: var(--orca-accent-foreground, #fff);
-  --primary: var(--orca-primary, #4c8dff);
+  /* Every color derives from Orca's background and foreground when a finer token is missing, so a
+     light or dark theme never gets the other theme's fallback (white text on a white menu). */
+  --bg: var(--orca-background, Canvas);
+  --fg: var(--orca-foreground, CanvasText);
+  --muted: var(--orca-muted-foreground, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+  --muted-bg: var(--orca-muted, color-mix(in srgb, var(--fg) 6%, var(--bg)));
+  --border: var(--orca-border, color-mix(in srgb, var(--fg) 16%, var(--bg)));
+  --accent-bg: var(--orca-accent, color-mix(in srgb, var(--fg) 9%, var(--bg)));
+  --accent-fg: var(--orca-accent-foreground, var(--fg));
+  --primary: var(--orca-primary, #3b82f6);
   --primary-fg: var(--orca-primary-foreground, #fff);
   --danger: var(--orca-destructive, #e5484d);
-  --popover: var(--orca-popover, #252526);
-  --popover-fg: var(--orca-popover-foreground, #e6e6e6);
+  --popover: var(--orca-popover, var(--bg));
+  --popover-fg: var(--orca-popover-foreground, var(--fg));
   --radius: var(--orca-radius, 6px);
   --mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   --sans: var(--orca-font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
@@ -328,6 +330,16 @@ html:not(.dark) .ref.current {
   color: var(--muted);
   border-color: var(--border);
 }
+.ref.stash {
+  border-radius: 3px;
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  --c: var(--lane-9);
+}
+.row.stashrow .subject {
+  color: var(--muted);
+}
 .ref.headref {
   border-radius: 3px;
   --c: var(--danger);
@@ -539,7 +551,10 @@ html:not(.dark) .ref.current {
   position: fixed;
   z-index: 50;
   min-width: 200px;
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  font: 12px/1.35 var(--sans);
   padding: 4px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -558,6 +573,12 @@ html:not(.dark) .ref.current {
 .menu button {
   display: flex;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 1.35;
+  font-size: 12px;
+  font-family: var(--sans);
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
@@ -582,8 +603,14 @@ html:not(.dark) .ref.current {
   cursor: default;
   background: transparent;
 }
+.menu button > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .menu button .hint {
   margin-left: auto;
+  flex: none;
   color: var(--muted);
   font-size: 10.5px;
 }

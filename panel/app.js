@@ -178,6 +178,24 @@ function buildModel() {
     items.push({ h: WORKTREE, p: [d.head], virtual: true, s: '', an: '', at: Date.now() / 1000 })
   }
   for (const c of d.commits) items.push(c)
+  // Stashes: drawn as their own nodes branching off the commit they were made on, placed by date
+  // but always above that commit. Stashes on commits not loaded yet are left out.
+  state.hiddenStashes = 0
+  for (const st of d.stashes) {
+    const baseIndex = items.findIndex((c) => c.h === st.base)
+    if (baseIndex < 0) {
+      state.hiddenStashes++
+      continue
+    }
+    let at = baseIndex
+    for (let i = 0; i < baseIndex; i++) {
+      if (!items[i].virtual && items[i].at <= st.at) {
+        at = i
+        break
+      }
+    }
+    items.splice(at, 0, { h: st.h, p: [st.base], stash: st.ref, s: st.s, an: st.an, at: st.at })
+  }
   state.items = items
   state.index = new Map(items.map((c, i) => [c.h, i]))
 
@@ -215,6 +233,7 @@ function buildModel() {
 
 /** Same branch, same color: hash the branch name a lane starts at; main/master/trunk get color 0. */
 function laneColorFor(c) {
+  if (c.stash) return LANE_COLORS - 1
   const r = state.refsBySha.get(c.h)
   let name = c.virtual ? state.currentBranch?.name : r?.heads[0]?.name
   if (!name && r?.remotes[0]) name = r.remotes[0].name.slice(r.remotes[0].name.indexOf('/') + 1)
@@ -347,7 +366,9 @@ function laneSvg(item, row) {
   const color = `var(--lane-${row.color})`
   const isHead = state.data.head === item.h
   let node
-  if (virtual) {
+  if (item.stash) {
+    node = `<rect x="${cx - 4}" y="${mid - 4}" width="8" height="8" rx="2" fill="var(--bg)" stroke="${color}" stroke-width="1.6"/>`
+  } else if (virtual) {
     node = `<circle cx="${cx}" cy="${mid}" r="4" fill="var(--bg)" stroke="${color}" stroke-width="1.6" stroke-dasharray="2 1.6"/>`
   } else if (isHead) {
     node = `<circle cx="${cx}" cy="${mid}" r="6" fill="var(--bg)" stroke="${color}" stroke-width="2"/><circle cx="${cx}" cy="${mid}" r="3" fill="${color}"/>`
@@ -361,9 +382,14 @@ function laneSvg(item, row) {
 
 const TAG_ICON = '<svg viewBox="0 0 12 12"><path d="M1.5 1.5h4l5 5-4 4-5-5zM4 4h.01"/></svg>'
 
+const STASH_ICON = '<svg viewBox="0 0 12 12"><path d="M2 4.5h8v5.5H2zM1.5 2h9v2.5h-9zM5 6.5h2"/></svg>'
+
 function refBadges(item, row) {
   const r = state.refsBySha.get(item.h)
   const out = []
+  if (item.stash) {
+    return `<span class="ref stash" data-ref-type="stash" data-ref="${esc(item.stash)}" title="${esc(item.stash)}">${STASH_ICON}<span>${esc(item.stash)}</span></span>`
+  }
   if (state.data.head === item.h && !state.data.branch) {
     out.push(`<span class="ref headref" data-ref-type="detached" title="Detached HEAD"><span>HEAD</span></span>`)
   }
@@ -420,6 +446,7 @@ function render() {
     const classes = ['row']
     if (item.h === state.selected) classes.push('selected')
     if (item.virtual) classes.push('virtual')
+    if (item.stash) classes.push('stashrow')
     if (item.h === state.data.head) classes.push('head')
     if (row.merge) classes.push('merge')
     if (matchSet) classes.push(matchSet.has(i) ? 'match' : 'dim')
@@ -492,7 +519,7 @@ function showWorktreeDetails() {
   els.detailsBody.innerHTML = `<button class="icon close" data-close title="Close">✕</button>
     <h4>Uncommitted changes</h4>
     <div class="kv"><span>Changed</span><b>${u.total - u.untracked} tracked, ${u.untracked} untracked</b>
-    <span>Stashes</span><b>${state.data.stashes.length}</b></div>
+    <span>Stashes</span><b>${state.data.stashes.length}${state.hiddenStashes ? ` (${state.hiddenStashes} on commits not loaded yet)` : ''}</b></div>
     <p class="body">Review and commit them in Orca's Source Control. Right-click this row to stash them.</p>`
 }
 
@@ -597,6 +624,7 @@ els.rows.addEventListener('contextmenu', (e) => {
   else if (badge && badge.dataset.refType === 'remote') items = remoteBranchMenu(badge.dataset.ref, item)
   else if (badge && badge.dataset.refType === 'tag') items = tagMenu(badge.dataset.ref, item)
   else if (item.virtual) items = worktreeMenu()
+  else if (item.stash) items = stashMenu(item)
   else items = commitMenu(item)
   openMenu(items, e.clientX, e.clientY)
 })
@@ -617,7 +645,7 @@ els.graph.addEventListener('keydown', (e) => {
     const rowEl = els.rows.querySelector(`.row[data-i="${i}"]`)
     const rect = rowEl?.getBoundingClientRect()
     const item = state.items[i]
-    openMenu(item.virtual ? worktreeMenu() : commitMenu(item), rect ? rect.left + 40 : 40, rect ? rect.bottom : 40)
+    openMenu(item.virtual ? worktreeMenu() : item.stash ? stashMenu(item) : commitMenu(item), rect ? rect.left + 40 : 40, rect ? rect.bottom : 40)
   }
 })
 
@@ -711,6 +739,48 @@ function tagMenu(name, item) {
     '-',
     { label: 'Copy tag name', run: () => copy(name) }
   ]
+}
+
+function stashMenu(item) {
+  const ref = item.stash
+  return [
+    { title: `${ref} · ${item.s}` },
+    { label: 'Apply', run: () => runAction('stashApply', { ref }, `Applied ${ref}`) },
+    { label: 'Apply and restore staged changes', hint: '--index', run: () => runAction('stashApply', { ref, index: true }, `Applied ${ref}`) },
+    { label: 'Pop (apply and drop)', run: () => runAction('stashPop', { ref }, `Popped ${ref}`) },
+    { label: 'Create branch from stash…', run: () => stashBranchDialog(ref) },
+    '-',
+    { label: 'Drop…', danger: true, run: () => stashDropDialog(item) },
+    '-',
+    { label: 'Copy stash name', run: () => copy(ref) },
+    { label: 'Copy commit SHA', hint: shortSha(item.h), run: () => copy(item.h) }
+  ]
+}
+
+function stashDropDialog(item) {
+  confirmAction({
+    title: `Drop ${item.stash}?`,
+    text: esc(item.s),
+    warn: 'The stashed changes are deleted. Git can only recover them by SHA until it cleans up.',
+    danger: true,
+    confirmLabel: 'Drop',
+    build: () => ({ action: 'stashDrop', args: { ref: item.stash } }),
+    success: `Dropped ${item.stash}`
+  })
+}
+
+function stashBranchDialog(ref) {
+  confirmAction({
+    title: `Create branch from ${ref}`,
+    text: 'Checks out a new branch at the commit the stash was made on, applies the stash there and drops it.',
+    fields: [{ type: 'text', key: 'name', label: 'Branch name', placeholder: 'wip/my-change' }],
+    confirmLabel: 'Create',
+    build: (v) => {
+      if (!v.name) throw new Error('Enter a branch name')
+      return { action: 'stashBranch', args: { name: v.name, ref } }
+    },
+    success: (v) => `Switched to ${v.name}`
+  })
 }
 
 function worktreeMenu() {
@@ -1266,7 +1336,7 @@ function applySearch(jump = true) {
     if (c.virtual) return
     const refs = state.refsBySha.get(c.h)
     const refNames = refs ? [...refs.heads, ...refs.remotes, ...refs.tags].map((r) => r.name).join(' ') : ''
-    const hay = `${c.s}\n${c.an}\n${c.ae}\n${refNames}`.toLowerCase()
+    const hay = `${c.s}\n${c.an}\n${c.ae ?? ''}\n${refNames}\n${c.stash ?? ''}`.toLowerCase()
     if (hay.includes(q) || c.h.startsWith(q)) matches.push(i)
   })
   state.matches = matches

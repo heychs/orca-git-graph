@@ -23,7 +23,7 @@ export function graphCommands({ limit, skip, scope, showRemotes, showTags }) {
     ['rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD'],
     ['rev-parse', '-q', '--verify', 'REVERT_HEAD'],
     ['remote'],
-    ['stash', 'list', '--format=%H'],
+    ['stash', 'list', `--format=%H${'%x1f'}%P${'%x1f'}%gd${'%x1f'}%at${'%x1f'}%an${'%x1f'}%s`],
     ['log', '--date-order', LOG_FORMAT, `--max-count=${limit + 1}`, `--skip=${skip}`, ...revs, '--']
   ]
 }
@@ -73,7 +73,17 @@ export function parseGraph(results, { limit }) {
     head: head.code === 0 ? head.out.trim() : null,
     refs: refList,
     remotes: remotes.out.split('\n').filter(Boolean),
-    stashes: stash.code === 0 ? stash.out.split('\n').filter(Boolean) : [],
+    // Each stash is a commit whose first parent is the commit it was made on.
+    stashes:
+      stash.code === 0
+        ? stash.out
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => {
+              const [h, p, ref, at, an, s] = line.split(US)
+              return { h, base: (p || '').split(' ')[0] || null, ref, at: Number(at) || 0, an: an ?? '', s: s ?? '' }
+            })
+        : [],
     uncommitted: {
       total: changes.length,
       untracked: changes.filter((l) => l.startsWith('??')).length
@@ -184,6 +194,7 @@ const sha = (v) => (need(typeof v === 'string' && SHA.test(v), 'Invalid commit i
 const ref = (v) => (need(isRefName(v), `Invalid name: ${v}`), v)
 const remote = (v) => (need(typeof v === 'string' && REMOTE.test(v), `Invalid remote: ${v}`), v)
 const mode = (v) => (need(['soft', 'mixed', 'hard'].includes(v), 'Invalid reset mode'), v)
+const stashRef = (v) => (need(typeof v === 'string' && /^stash@\{\d{1,5}\}$/.test(v), 'Invalid stash'), v)
 const target = (v) => (typeof v === 'string' && SHA.test(v) ? v : ref(v))
 
 /**
@@ -252,7 +263,13 @@ export function actionCommands(action, a = {}) {
     case 'stash':
       return [['stash', 'push', '--include-untracked']]
     case 'stashPop':
-      return [['stash', 'pop']]
+      return [['stash', 'pop', ...(a.ref ? [stashRef(a.ref)] : [])]]
+    case 'stashApply':
+      return [['stash', 'apply', ...(a.index ? ['--index'] : []), stashRef(a.ref)]]
+    case 'stashDrop':
+      return [['stash', 'drop', stashRef(a.ref)]]
+    case 'stashBranch':
+      return [['stash', 'branch', ref(a.name), stashRef(a.ref)]]
     case 'abortOperation': {
       const op = a.operation
       need(['merge', 'rebase', 'cherry-pick', 'revert'].includes(op), 'Invalid operation')

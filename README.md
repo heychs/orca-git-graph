@@ -34,6 +34,7 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 - `main ⇄ origin`: 로컬과 원격이 같은 커밋이면 배지 하나로 합침, 현재 브랜치에 ↑ahead ↓behind 표시
 - 원격 브랜치는 점선, 태그는 태그 아이콘, HEAD 커밋은 강조 노드, 머지 커밋은 속 빈 노드
 - 커밋되지 않은 변경은 맨 위 점선 노드로 표시
+- stash는 만든 커밋에서 갈라져 나온 네모 노드와 `stash@{n}` 배지로 표시
 - 폭에 따라 작성자/SHA/날짜 열을 자동으로 숨김, 검색 시 일치하지 않는 행은 흐리게 (Enter/Shift+Enter로 이동)
 - 커밋 클릭 시 하단 상세 패널: 메시지 본문, 부모(클릭 이동), 포함 브랜치, 변경 파일과 +/−
 
@@ -43,6 +44,7 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 - 원격 브랜치: 로컬 추적 브랜치로 checkout, merge, rebase, 원격에서 삭제
 - 태그: checkout, merge, push, 로컬/원격 삭제
 - 커밋되지 않은 변경: stash, stash pop
+- stash: apply, apply --index, pop, stash에서 브랜치 만들기, drop
 - merge/rebase/cherry-pick/revert 진행 중이면 상단 배너에서 Continue/Abort
 
 **기타**
