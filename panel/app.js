@@ -21,6 +21,11 @@ const els = {
   toast: $('toast'),
   clip: $('clip'),
   fetch: $('btn-fetch'),
+  fetchDot: $('fetch-dot'),
+  pull: $('btn-pull'),
+  push: $('btn-push'),
+  pullCount: $('pull-count'),
+  pushCount: $('push-count'),
   refresh: $('btn-refresh'),
   options: $('btn-options')
 }
@@ -273,6 +278,32 @@ function renderHeader() {
   const branch = d.branch ?? (d.head ? `detached @ ${shortSha(d.head)}` : 'no commits')
   els.repoHost.textContent = `${branch} · ${where}`
   els.repo.title = `${d.root}\non ${where}`
+  renderSyncButtons()
+}
+
+/** Pull/push buttons for the checked-out branch, with how far it is behind/ahead of its upstream. */
+function renderSyncButtons() {
+  const ref = state.currentBranch
+  const track = ref?.track || ''
+  const ahead = Number(/ahead (\d+)/.exec(track)?.[1] || 0)
+  const behind = Number(/behind (\d+)/.exec(track)?.[1] || 0)
+  const gone = track === 'gone'
+  els.pullCount.textContent = behind ? String(behind) : ''
+  els.pushCount.textContent = ahead ? String(ahead) : ''
+  els.pull.classList.toggle('has-count', behind > 0)
+  els.push.classList.toggle('has-count', ahead > 0)
+  els.pull.disabled = !ref || !ref.upstream || gone
+  els.push.disabled = !ref || !state.data.remotes.length
+  els.pull.title = !ref
+    ? 'Pull (no branch checked out)'
+    : !ref.upstream || gone
+      ? `Pull: ${ref.name} has no upstream branch`
+      : `Pull ${ref.upstream} into ${ref.name}${behind ? ` (${behind} new commit${behind > 1 ? 's' : ''})` : ''}`
+  els.push.title = !ref
+    ? 'Push (no branch checked out)'
+    : ref.upstream && !gone
+      ? `Push ${ref.name} to ${ref.upstream}${ahead ? ` (${ahead} commit${ahead > 1 ? 's' : ''})` : ''}`
+      : `Push ${ref.name} and set its upstream…`
 }
 
 function renderBanner() {
@@ -902,6 +933,10 @@ window.addEventListener('blur', closeMenu)
 function closeModal() {
   els.modal.classList.add('hidden')
   els.modal.innerHTML = ''
+  if (state.stale) {
+    state.stale = false
+    load()
+  }
   els.graph.focus({ preventScroll: true })
 }
 
@@ -1332,8 +1367,56 @@ els.fetch.addEventListener('click', async () => {
   els.fetch.classList.add('busy')
   const res = await request('git.action', { action: 'fetch', args: {} }, 115000).catch((e) => ({ ok: false, error: { message: e.message } }))
   els.fetch.classList.remove('busy')
+  setFetchStatus({ ok: res.ok, at: Date.now(), error: res.ok ? null : res.error?.message })
   if (res.ok) toast('Fetched')
   else showOutput('Fetch', res.error?.message || 'Failed')
+  load()
+})
+
+function setFetchStatus(st) {
+  state.fetchStatus = st
+  updateFetchTitle()
+}
+function updateFetchTitle() {
+  const st = state.fetchStatus
+  const ago = st ? `${relTime(st.at / 1000)} ago`.replace('now ago', 'just now') : ''
+  els.fetchDot.classList.toggle('hidden', !st || st.ok)
+  els.fetch.title = !st
+    ? 'Fetch all remotes (git fetch --all --prune)'
+    : st.ok
+      ? `Fetch all remotes · last fetched ${ago}`
+      : `Fetch all remotes · last fetch failed ${ago}:\n${st.error}`
+}
+
+els.pull.addEventListener('click', async () => {
+  const ref = state.currentBranch
+  if (!ref?.upstream) return
+  const ahead = Number(/ahead (\d+)/.exec(ref.track || '')?.[1] || 0)
+  const behind = Number(/behind (\d+)/.exec(ref.track || '')?.[1] || 0)
+  // Diverged: a fast-forward can't work, so ask how to combine them.
+  if (ahead && behind) return pullDialog(ref)
+  els.pull.classList.add('busy')
+  const res = await request('git.action', { action: 'pull', args: { ffOnly: true } }, 115000).catch((e) => ({ ok: false, error: { message: e.message } }))
+  els.pull.classList.remove('busy')
+  if (res.ok) toast(`Pulled ${ref.upstream}`)
+  else if (/not possible to fast-forward|diverg/i.test(res.error?.message || '')) pullDialog(ref)
+  else showOutput('Pull', res.error?.message || 'Failed')
+  load()
+})
+
+els.push.addEventListener('click', async () => {
+  const ref = state.currentBranch
+  if (!ref) return
+  if (!ref.upstream || ref.track === 'gone') return pushDialog(ref.name, ref)
+  const slash = ref.upstream.indexOf('/')
+  const remote = ref.upstream.slice(0, slash)
+  const branch = ref.upstream.slice(slash + 1)
+  if (!state.data.remotes.includes(remote)) return pushDialog(ref.name, ref)
+  els.push.classList.add('busy')
+  const res = await request('git.action', { action: 'pushUpstream', args: { remote, branch } }, 115000).catch((e) => ({ ok: false, error: { message: e.message } }))
+  els.push.classList.remove('busy')
+  if (res.ok) toast(`Pushed to ${ref.upstream}`)
+  else showOutput('Push', `${res.error?.message || 'Failed'}\n\nIf the remote has commits you don't have, pull first. To overwrite it, use Push… with "Force with lease" from the branch's menu.`)
   load()
 })
 
@@ -1414,36 +1497,49 @@ els.search.addEventListener('keydown', (e) => {
 })
 
 // ---------- auto refresh ----------
-async function poll() {
-  if (document.visibilityState === 'hidden' || state.loading || !els.modal.classList.contains('hidden')) return
-  try {
-    const res = await request('graph.fingerprint', {}, 25000)
-    if (!res.ok) return
-    if (state.fingerprint !== null && res.key !== state.fingerprint) load()
-    state.fingerprint = res.key
-  } catch {}
+// The worker watches the repository (and fetches) in the background and posts `graph.changed`;
+// the panel only says it is alive, every minute, so that keeps working while it is hidden.
+function heartbeat(settingsChanged = false) {
+  request('panel.alive', { settingsChanged }, 15000)
+    .then((res) => {
+      if (res?.fetch) setFetchStatus(res.fetch)
+    })
+    .catch(() => {})
 }
 
-let pollTimer = null
-async function startPolling() {
-  let seconds = 10
+async function readSettings() {
   let pageSize = 300
   try {
     const s = await orca.settings.get()
-    if (typeof s.autoRefreshSeconds === 'number') seconds = s.autoRefreshSeconds
     if (typeof s.pageSize === 'number') pageSize = s.pageSize
   } catch {}
   state.pageSize = Math.min(Math.max(pageSize, 50), 3000)
-  clearInterval(pollTimer)
-  if (seconds > 0) pollTimer = setInterval(poll, Math.max(3, seconds) * 1000)
+}
+
+function onRepositoryChanged() {
+  if (document.visibilityState === 'hidden' || !els.modal.classList.contains('hidden')) {
+    state.stale = true
+    return
+  }
+  load()
 }
 
 // ---------- start ----------
 async function start() {
-  await startPolling()
+  await readSettings()
   state.limit = state.pageSize
+  heartbeat()
+  setInterval(heartbeat, 60000)
+  setInterval(updateFetchTitle, 30000)
   try {
-    orca.settings.onDidChange(() => startPolling().then(() => load()))
+    orca.plugin.on('graph.changed', onRepositoryChanged)
+    orca.plugin.on('fetch.status', (st) => setFetchStatus(st))
+  } catch {}
+  try {
+    orca.settings.onDidChange(() => readSettings().then(() => {
+      heartbeat(true)
+      load()
+    }))
   } catch {}
   try {
     // Fires once right away with the current workspace, then on every focus change.
@@ -1459,7 +1555,13 @@ async function start() {
     if (!state.data && !state.loading && state.generation === 0) load({ reset: true })
   }, 1500)
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') poll()
+    if (document.visibilityState === 'visible') {
+      heartbeat()
+      if (state.stale) {
+        state.stale = false
+        load()
+      }
+    }
   })
   els.graph.focus({ preventScroll: true })
 }

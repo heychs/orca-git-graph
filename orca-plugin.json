@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "remote-git-graph",
   "name": "Remote Git Graph",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A readable Git graph with right-click Git actions for the focused workspace, including workspaces on an `orca serve` host, read over your own SSH.",
   "license": "MIT",
   "repository": "https://github.com/heychs/orca-git-graph",
@@ -72,11 +72,20 @@
       {
         "key": "autoRefreshSeconds",
         "title": "Auto-refresh interval (seconds)",
-        "description": "How often to check for new commits, branch moves and changed files while the panel is visible. 0 turns it off.",
+        "description": "How often to check for new commits, branch moves and changed files, even while the panel is hidden. 0 turns it off.",
         "type": "integer",
         "default": 10,
         "minimum": 0,
         "maximum": 600
+      },
+      {
+        "key": "autoFetchMinutes",
+        "title": "Auto-fetch interval (minutes)",
+        "description": "Run `git fetch --all --prune` in the background this often while the panel is open, so remote branches and ahead/behind counts stay current. 0 turns it off.",
+        "type": "integer",
+        "default": 5,
+        "minimum": 0,
+        "maximum": 240
       }
     ],
     "customEditors": [

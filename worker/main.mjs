@@ -23,7 +23,7 @@ export default function activate(orca) {
   // Orca accepts only strict JSON from a handler: an `undefined` field or NaN anywhere makes it
   // refuse the whole answer ("answered with a non-JSON value"). Round-trip every answer, and turn
   // a throw into an answer the panel can show, so nothing fails without a trace.
-  const QUIET = new Set(['graph.fingerprint', 'git.preview', 'diag.log', 'diag.run'])
+  const QUIET = new Set(['graph.fingerprint', 'git.preview', 'diag.log', 'diag.run', 'panel.alive'])
   const handle = (name, fn) =>
     orca.panels.handle(name, async (input, context) => {
       const started = Date.now()
@@ -314,6 +314,73 @@ export default function activate(orca) {
     }
   })
 
+  // ---------- background watch ----------
+  // The panel's own timers stop or slow down when it is hidden (another sidebar panel, Orca in the
+  // background), so the worker watches instead: it checks HEAD/refs/status every few seconds and
+  // fetches every few minutes while a panel has said it is alive, and tells panels when something
+  // changed. The panel sends a heartbeat even while hidden.
+  const watch = { aliveAt: 0, key: null, busy: false, lastFetchAt: 0, fetchStatus: null, timer: null, target: '' }
+  const ALIVE_MS = 3 * 60 * 1000
+
+  async function watchTick() {
+    if (watch.busy || Date.now() - watch.aliveAt > ALIVE_MS) return
+    watch.busy = true
+    try {
+      const s = await settings()
+      const { target, error } = await resolveTarget()
+      if (error || !target) return
+      const where = `${target.kind}:${target.host ?? ''}:${target.cwd}`
+      if (where !== watch.target) {
+        // Another workspace: start over, the panel reloads on its own focus change.
+        watch.target = where
+        watch.key = null
+      }
+      const fetchMinutes = Number(s.autoFetchMinutes ?? 5)
+      if (fetchMinutes > 0 && Date.now() - watch.lastFetchAt > fetchMinutes * 60000) {
+        watch.lastFetchAt = Date.now()
+        const [r] = await runGit(target, [['fetch', '--all', '--prune', '--quiet']], { timeoutMs: 110000, quiet: true }).catch((e) => [
+          { code: 1, err: String(e.message || e) }
+        ])
+        watch.fetchStatus = { ok: r.code === 0, at: Date.now(), error: r.code === 0 ? null : trace.clip(r.err || `exit ${r.code}`, 400) }
+        orca.panels.post('fetch.status', watch.fetchStatus)
+      }
+      const r = await runGit(
+        target,
+        [
+          ['rev-parse', '-q', '--verify', 'HEAD'],
+          ['for-each-ref', '--format=%(objectname) %(refname)'],
+          ['status', '--porcelain=v1', '--untracked-files=normal'],
+          ['stash', 'list', '--format=%H']
+        ],
+        { timeoutMs: 20000, quiet: true }
+      )
+      const key = `${where}\n${r.map((x) => x.out).join('\n')}`
+      if (watch.key !== null && key !== watch.key) orca.panels.post('graph.changed', { at: Date.now() })
+      watch.key = key
+    } catch (e) {
+      trace.add('watch-error', { error: trace.clip(String(e?.message || e), 400) })
+    } finally {
+      watch.busy = false
+    }
+  }
+
+  async function restartWatch() {
+    clearInterval(watch.timer)
+    const s = await settings().catch(() => ({}))
+    const seconds = Number(s.autoRefreshSeconds ?? 10)
+    if (seconds > 0) watch.timer = setInterval(watchTick, Math.max(3, seconds) * 1000)
+  }
+  restartWatch()
+
+  // The panel says it is open (and repeats it every minute, hidden or not).
+  handle('panel.alive', async (input = {}) => {
+    const wasIdle = Date.now() - watch.aliveAt > ALIVE_MS
+    watch.aliveAt = Date.now()
+    if (input.settingsChanged) await restartWatch()
+    if (wasIdle) watchTick()
+    return { ok: true, fetch: watch.fetchStatus }
+  })
+
   // What the plugin did recently, as text to paste into a bug report.
   handle('diag.log', async () => ({ ok: true, text: trace.text(200) || '(nothing recorded yet)' }))
 
@@ -346,6 +413,10 @@ export default function activate(orca) {
         .join('\n')
         .trim()
       orca.log(`${input.action} on ${info.hostId ?? 'local'}:${info.path} → ${failed ? `exit ${failed.code}` : 'ok'}`)
+      if (input.action === 'fetch') {
+        watch.lastFetchAt = Date.now()
+        watch.fetchStatus = { ok: !failed, at: Date.now(), error: failed ? trace.clip(output, 400) : null }
+      }
       return failed
         ? { ok: false, info, error: { kind: 'git_failed', message: output || `git exited with ${failed.code}` } }
         : { ok: true, output }

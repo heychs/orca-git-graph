@@ -54,8 +54,10 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 - merge/rebase/cherry-pick/revert 진행 중이면 상단 배너에서 Continue/Abort
 
 **기타**
-- 툴바: fetch(`--all --prune`), 새로고침, 보기 옵션(전체 브랜치/현재 브랜치만, 원격·태그 표시, 상대 날짜)
-- 자동 새로고침: HEAD·ref·작업 트리 지문을 주기적으로 비교해 바뀌었을 때만 다시 그림 (기본 10초)
+- 툴바: Pull(↓ 받을 커밋 수), Push(↑ 보낼 커밋 수), Fetch(구름 아이콘, 마지막 fetch 시각·실패 표시), 새로고침, 보기 옵션
+  - Pull은 fast-forward로 받고, 갈라진 경우 merge/rebase를 고르는 창을 엽니다
+  - Push는 추적 중인 브랜치로 보내고, upstream이 없으면 upstream 설정 창을 엽니다
+- 자동 새로고침과 자동 fetch는 worker가 백그라운드에서 처리해서, 패널이 가려져 있거나 Orca 창이 포커스를 잃어도 동작합니다 (확인 10초, fetch 5분마다, 패널이 열려 있는 동안만)
 - 300개씩 불러오고 아래에서 더 불러오기
 
 ## 설정
@@ -69,6 +71,7 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 | Reuse SSH connections | ControlMaster 재사용 (기본 켬) |
 | Commits per page | 한 번에 불러올 커밋 수 (기본 300) |
 | Auto-refresh interval | 변경 확인 주기(초), 0이면 끔 |
+| Auto-fetch interval | 백그라운드 fetch 주기(분), 0이면 끔 |
 
 ## 문제 해결
 

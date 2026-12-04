@@ -239,6 +239,9 @@ export function actionCommands(action, a = {}) {
           `${ref(a.name)}:${ref(a.name)}`
         ]
       ]
+    case 'pushUpstream':
+      // The current branch to the branch it tracks, which may have another name.
+      return [['push', remote(a.remote), `HEAD:refs/heads/${ref(a.branch)}`]]
     case 'pull':
       return [['pull', a.rebase ? '--rebase' : a.ffOnly ? '--ff-only' : '--no-rebase', '--no-edit']]
     case 'fetch':
