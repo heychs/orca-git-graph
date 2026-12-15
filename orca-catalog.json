@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-catalog.v2.schema.json",
+  "catalogVersion": 2,
+  "name": "heychs plugins",
+  "owner": "heychs",
+  "plugins": [
+    {
+      "id": "heychs.remote-git-graph",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/heychs/orca-git-graph.git",
+        "ref": "main"
+      },
+      "description": "A readable Git graph with right-click Git actions for the focused workspace, including workspaces on an `orca serve` host, read over your own SSH.",
+      "categories": [
+        "git",
+        "source-control"
+      ],
+      "releases": [
+        {
+          "version": "0.9.0",
+          "commit": "585e0c4dbd0621c5c6386ec098b49b78eafbdd5a",
+          "contentHash": "80f512dfda1694622f6e9439169450c5c75b919cb3b0dcf334c6f4e521cb6ce2",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Remote Git Graph",
+          "license": "MIT",
+          "repository": "https://github.com/heychs/orca-git-graph",
+          "updatedAt": "2026-12-15T01:03:07+00:00"
+        }
+      ]
+    }
+  ]
+}

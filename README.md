@@ -16,15 +16,25 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 
 ## 설치
 
-1. 이 폴더를 desktop 컴퓨터에 둡니다 (예: `~/orca-plugins/remote-git-graph`).
-2. Orca → **Settings → Plugins** → (처음이면 **Turn on plugins**) → **Development folders…** → 폴더 추가
-   - 또는 터미널에서: `orca plugin dev load ~/orca-plugins/remote-git-graph` (승인 지문 안내가 나오면 그대로 다시 실행)
-3. 권한 검토 후 활성화합니다. 요청 권한: `workspace:read`, `workspace:write`(파일 열기), `settings:own`, 전체 접근(worker).
-4. **Settings → Plugins → Remote Git Graph**에서 **SSH host**를 설정합니다.
-   - desktop 터미널에서 `ssh <값> true`가 비밀번호 없이 통과해야 합니다 (키 또는 ssh-agent).
-   - 서버가 여러 대면 **SSH host per Orca host**에 `runtime:env_xxx = my-server`처럼 한 줄씩 씁니다.
-     host id는 SSH가 설정되지 않은 상태에서 패널을 열면 화면에 표시됩니다.
-5. 오른쪽 사이드바의 브랜치 아이콘(**Git Graph**)을 엽니다. 넓게 보려면 사이드바 폭을 늘리세요.
+**카탈로그로 설치 (권장: Update 버튼과 자동 업데이트가 됨)**
+1. Orca → **Settings → Plugins → ⋯ → Catalog sources…**에서 Git URL `https://github.com/heychs/orca-git-graph`, ref `main`으로 카탈로그를 추가합니다.
+2. 플러그인 목록에서 **Remote Git Graph**를 설치하고 권한을 승인합니다. 요청 권한: `workspace:read`, `workspace:write`(파일·diff 열기), `settings:own`, 전체 접근(worker).
+3. 이후 업데이트: 목록의 ⋯ → **Check for update**, 또는 **Update plugins automatically**(기본 켜짐)로 새 릴리스가 등록되고 12시간 뒤 자동 설치됩니다. 새 권한이 필요한 업데이트는 **Update needs review**로 표시되고 승인을 기다립니다.
+
+Git URL이나 개발 폴더로 이미 설치했다면 먼저 지우고 카탈로그에서 다시 설치하세요. Orca는 플러그인을 설치한 출처에서만 업데이트합니다.
+
+**SSH 설정**
+- **Settings → Plugins → Remote Git Graph**에서 **SSH host**를 설정합니다.
+  - desktop 터미널에서 `ssh <값> true`가 비밀번호 없이 통과해야 합니다 (키 또는 ssh-agent).
+  - 서버가 여러 대면 **SSH host per Orca host**에 `runtime:env_xxx = my-server`처럼 한 줄씩 씁니다.
+    host id는 SSH가 설정되지 않은 상태에서 패널을 열면 화면에 표시됩니다.
+- 오른쪽 사이드바의 브랜치 아이콘(**Git Graph**)을 엽니다. 넓게 보려면 사이드바 폭을 늘리세요.
+
+## 릴리스 (관리자용)
+
+1. `orca-plugin.json`의 `version`을 올리고 커밋합니다.
+2. `node tools/catalog-release.mjs --changelog "변경 내용"`을 실행합니다. 방금 커밋을 고정하고, Orca가 설치할 때 계산하는 것과 같은 파일 해시를 계산해 `orca-catalog.json` 맨 앞에 릴리스를 추가합니다.
+3. `orca-catalog.json`을 커밋하고 push합니다.
 
 ## 기능
 
