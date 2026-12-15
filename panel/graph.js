@@ -14,9 +14,10 @@ export const LANE_COLORS = 10
  *   complete: the list reaches the root, so parents that are not in it (shallow or grafted
  *   history) end instead of running off the bottom. colorHint: a stable color for a lane that
  *   starts at this commit (e.g. from its branch name). pinned: commits (HEAD's first-parent
- *   chain) kept on lane 0, so the checked-out line is the straight leftmost one.
+ *   chain) kept on lane 0, so the checked-out line is the straight leftmost one. isDim: commits
+ *   drawn faint (e.g. on remote branches only); lines leaving them are marked `dim`.
  */
-export function layoutGraph(commits, { complete = false, colorHint, pinned } = {}) {
+export function layoutGraph(commits, { complete = false, colorHint, pinned, isDim } = {}) {
   const byHash = new Map(commits.map((c) => [c.h, c]))
   const known = byHash
   /** @type {({sha: string, color: number} | null)[]} */
@@ -39,6 +40,7 @@ export function layoutGraph(commits, { complete = false, colorHint, pinned } = {
   }
 
   for (const c of commits) {
+    const dim = Boolean(isDim?.(c))
     const incoming = []
     let col = -1
     let color = 0
@@ -69,10 +71,10 @@ export function layoutGraph(commits, { complete = false, colorHint, pinned } = {
     lanes.forEach((lane, i) => {
       if (!lane) return
       if (lane.sha === c.h) {
-        incoming.push({ from: i, to: col, color: lane.color })
+        incoming.push({ from: i, to: col, color: lane.color, dim: lane.dim })
         lanes[i] = null
       } else {
-        incoming.push({ from: i, to: i, color: lane.color })
+        incoming.push({ from: i, to: i, color: lane.color, dim: lane.dim })
       }
     })
 
@@ -81,7 +83,7 @@ export function layoutGraph(commits, { complete = false, colorHint, pinned } = {
     parents.forEach((p, k) => {
       if (k === 0) {
         while (lanes.length <= col) lanes.push(null)
-        lanes[col] = { sha: p, color }
+        lanes[col] = { sha: p, color, dim }
         started.set(col, color)
         return
       }
@@ -94,21 +96,22 @@ export function layoutGraph(commits, { complete = false, colorHint, pinned } = {
       const pc = byHash.get(p)
       const laneColor = (pc && colorHint?.(pc)) ?? next()
       while (lanes.length <= lane) lanes.push(null)
-      lanes[lane] = { sha: p, color: laneColor }
+      lanes[lane] = { sha: p, color: laneColor, dim }
       started.set(lane, laneColor)
     })
 
     const outgoing = []
     lanes.forEach((lane, i) => {
       if (!lane) return
-      if (started.has(i)) outgoing.push({ from: col, to: i, color: lane.color, fromNode: true })
-      else outgoing.push({ from: i, to: i, color: lane.color })
+      // A line leaving this commit is as faint as the commit, even into a lane that isn't.
+      if (started.has(i)) outgoing.push({ from: col, to: i, color: lane.color, fromNode: true, dim })
+      else outgoing.push({ from: i, to: i, color: lane.color, dim: lane.dim })
     })
     while (lanes.length && !lanes[lanes.length - 1]) lanes.pop()
 
     const width = Math.max(col + 1, ...incoming.map((s) => s.from + 1), ...outgoing.map((s) => s.to + 1))
     maxWidth = Math.max(maxWidth, width)
-    rows.push({ col, color, incoming, outgoing, width, merge: c.p.length > 1 })
+    rows.push({ col, color, incoming, outgoing, width, merge: c.p.length > 1, dim })
   }
   return { rows, maxWidth }
 }

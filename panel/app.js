@@ -310,7 +310,33 @@ function layoutRows() {
     pinned.add(sha)
     sha = state.items[state.index.get(sha)].p[0]
   }
-  state.layout = layoutGraph(state.items, { complete, colorHint: laneColorFor, pinned })
+  // Commits reached only by remote branches that have no local branch (no local branch tracks
+  // them or shares their name) are drawn faint. Remote branches a local one tracks stay bright,
+  // so the commits main is behind origin/main still stand out.
+  const localNames = new Set(state.data.refs.filter((r) => r.type === 'head').map((r) => r.name))
+  const upstreams = new Set(state.data.refs.filter((r) => r.type === 'head' && r.upstream).map((r) => r.upstream))
+  const local = new Set()
+  const stack = [
+    ...state.data.refs.filter((r) => r.type === 'head').map((r) => r.sha),
+    ...state.data.refs
+      .filter((r) => r.type === 'remote' && (upstreams.has(r.name) || localNames.has(r.name.slice(r.name.indexOf('/') + 1))))
+      .map((r) => r.sha),
+    ...(state.data.head ? [state.data.head] : []),
+    ...state.items.filter((c) => c.virtual || c.stash).map((c) => c.h)
+  ]
+  while (stack.length) {
+    const sha = stack.pop()
+    if (local.has(sha) || !state.index.has(sha)) continue
+    local.add(sha)
+    for (const p of state.items[state.index.get(sha)].p) stack.push(p)
+  }
+  state.localReach = local
+  state.layout = layoutGraph(state.items, {
+    complete,
+    colorHint: laneColorFor,
+    pinned,
+    isDim: (c) => !local.has(c.h)
+  })
   // Each local branch's lane color, and which local branch tracks each remote branch.
   state.headColor = new Map()
   state.trackedBy = new Map()
@@ -449,18 +475,22 @@ function laneSvg(item, row) {
   let paths = ''
   const virtual = item.virtual
   // Top edge → middle, then middle → bottom edge: rows join exactly at their borders.
+  const stroke = (s) =>
+    s.dim ? 'stroke="var(--dim-lane)" stroke-width="1.1" stroke-dasharray="2.5 2.5"' : `stroke="var(--lane-${s.color})"`
   for (const s of row.incoming) {
-    paths += `<path d="${segPath(x(s.from), 0, x(s.to), mid)}" stroke="var(--lane-${s.color})"/>`
+    paths += `<path d="${segPath(x(s.from), 0, x(s.to), mid)}" ${stroke(s)}/>`
   }
   for (const s of row.outgoing) {
-    const dash = virtual && s.fromNode ? ' stroke-dasharray="2 2"' : ''
-    paths += `<path d="${segPath(x(s.from), mid, x(s.to), H)}" stroke="var(--lane-${s.color})"${dash}/>`
+    const dash = virtual && s.fromNode && !s.dim ? ' stroke-dasharray="2 2"' : ''
+    paths += `<path d="${segPath(x(s.from), mid, x(s.to), H)}" ${stroke(s)}${dash}/>`
   }
   const cx = x(row.col)
-  const color = `var(--lane-${row.color})`
+  const color = row.dim ? 'var(--dim-lane)' : `var(--lane-${row.color})`
   const isHead = state.data.head === item.h
   let node
-  if (item.stash) {
+  if (row.dim && !item.stash && !virtual) {
+    node = `<circle cx="${cx}" cy="${mid}" r="3" fill="var(--bg)" stroke="${color}" stroke-width="1.3"/>`
+  } else if (item.stash) {
     node = `<rect x="${cx - 4}" y="${mid - 4}" width="8" height="8" rx="2" fill="var(--bg)" stroke="${color}" stroke-width="1.6"/>`
   } else if (virtual) {
     node = `<circle cx="${cx}" cy="${mid}" r="4" fill="var(--bg)" stroke="${color}" stroke-width="1.6" stroke-dasharray="2 1.6"/>`
@@ -509,12 +539,17 @@ function refBadges(item, row) {
     // A remote branch that a local branch tracks takes that branch's color, so origin/main is
     // easy to find next to main; the tooltip says how far apart they are.
     const local = state.trackedBy.get(rm.name)
+    const short = rm.name.slice(rm.name.indexOf('/') + 1)
+    // Only on the remote: no local branch tracks it or has its name. Drawn gray, like its lane.
+    const remoteOnly = !local && !state.data.refs.some((r) => r.type === 'head' && r.name === short)
     const c = local ? state.headColor.get(local.name) ?? color : color
     const title = local
       ? `${rm.name} (remote) · tracked by ${local.name}${local.track ? `: ${local.name} is ${local.track}` : ''}`
-      : `${rm.name} (remote)`
+      : remoteOnly
+        ? `${rm.name} (only on the remote; no local branch)`
+        : `${rm.name} (remote)`
     out.push(
-      `<span class="ref remote${local ? ' tracked' : ''}" style="--c:${c}" data-ref-type="remote" data-ref="${esc(rm.name)}" title="${esc(title)}">${CLOUD_ICON}<span>${esc(rm.name)}</span></span>`
+      `<span class="ref remote${local ? ' tracked' : ''}${remoteOnly ? ' remote-only' : ''}" style="--c:${c}" data-ref-type="remote" data-ref="${esc(rm.name)}" title="${esc(title)}">${CLOUD_ICON}<span>${esc(rm.name)}</span></span>`
     )
   }
   for (const t of r.tags) {

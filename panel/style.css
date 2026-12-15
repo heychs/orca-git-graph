@@ -13,6 +13,8 @@
   --danger: var(--orca-destructive, #e5484d);
   --popover: var(--orca-popover, var(--bg));
   --popover-fg: var(--orca-popover-foreground, var(--fg));
+  /* Lines and nodes of commits only remote branches reach. */
+  --dim-lane: color-mix(in srgb, var(--fg) 30%, var(--bg));
   --radius: var(--orca-radius, 6px);
   --mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   --sans: var(--orca-font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
@@ -387,6 +389,11 @@ html:not(.dark) .ref.current {
   background: color-mix(in srgb, var(--c) 8%, transparent);
   border-style: dashed;
   color: color-mix(in srgb, var(--fg) 78%, var(--bg));
+}
+.ref.remote.remote-only {
+  background: var(--muted-bg);
+  border-color: color-mix(in srgb, var(--fg) 28%, var(--bg));
+  color: var(--muted);
 }
 .ref.remote.tracked {
   background: color-mix(in srgb, var(--c) 16%, transparent);
