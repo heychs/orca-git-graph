@@ -288,6 +288,11 @@ function buildModel() {
   }
   state.refsBySha = by
   state.currentBranch = d.refs.find((r) => r.type === 'head' && r.current) || null
+  // Branches checked out in other worktrees: git won't check them out (or delete them) here.
+  const sameDir = (a, b) => String(a).replace(/[\\/]+$/, '') === String(b).replace(/[\\/]+$/, '')
+  state.worktreeOf = new Map(
+    (d.worktrees || []).filter((w) => w.branch && !sameDir(w.path, d.root)).map((w) => [w.branch, w.path])
+  )
 }
 
 /** Same branch, same color: hash the branch name a lane starts at; main/master/trunk get color 0. */
@@ -506,6 +511,8 @@ function laneSvg(item, row) {
   return `<svg class="lanes" width="${(state.graphW * state.options.scale).toFixed(2)}" height="${ROW_H}" viewBox="0 0 ${state.graphW} ${H}" preserveAspectRatio="none"><g fill="none" stroke-width="1.8" stroke-linecap="round">${paths}</g>${node}</svg>`
 }
 
+// Two stacked folders: "checked out in another worktree".
+const WORKTREE_ICON = '<svg viewBox="0 0 12 12"><path d="M1.5 4h3l1 1h5v5h-9zM3.5 4V2.5h3l1 1h3V5"/></svg>'
 const CLOUD_ICON = '<svg viewBox="0 0 12 12"><path d="M3.6 9.5h-.2a2.2 2.2 0 0 1-.3-4.4 3.2 3.2 0 0 1 6-.6 2.1 2.1 0 0 1 .3 5z"/></svg>'
 const TAG_ICON = '<svg viewBox="0 0 12 12"><path d="M1.5 1.5h4l5 5-4 4-5-5zM4 4h.01"/></svg>'
 
@@ -526,15 +533,16 @@ function refBadges(item, row) {
     // Ahead/behind on every local branch that tracks one, not only the checked-out one.
     const track = h.track ? trackText(h.track) : ''
     const remotes = h.syncedRemotes.length ? `<span class="remotes">⇄ ${esc(h.syncedRemotes.join(', '))}</span>` : ''
+    const elsewhere = state.worktreeOf.get(h.name)
     const title = [
-      h.current ? `${h.name} (checked out)` : h.name,
+      h.current ? `${h.name} (checked out)` : elsewhere ? `${h.name} (checked out in another worktree: ${elsewhere})` : h.name,
       h.upstream ? `tracks ${h.upstream}${h.track ? ` [${h.track}]` : ' (up to date)'}` : 'no upstream',
       h.syncedRemotes.length ? `same commit as ${h.syncedRemotes.map((x) => `${x}/${h.name}`).join(', ')}` : ''
     ]
       .filter(Boolean)
       .join('\n')
     out.push(
-      `<span class="ref${h.current ? ' current' : ''}${h.track && h.track !== 'gone' ? ' diverged' : ''}" style="--c:${state.headColor.get(h.name) ?? color}" data-ref-type="head" data-ref="${esc(h.name)}" title="${esc(title)}"><span>${esc(h.name)}</span>${remotes}${track}</span>`
+      `<span class="ref${h.current ? ' current' : ''}${h.track && h.track !== 'gone' ? ' diverged' : ''}" style="--c:${state.headColor.get(h.name) ?? color}" data-ref-type="head" data-ref="${esc(h.name)}" title="${esc(title)}">${elsewhere ? WORKTREE_ICON : ''}<span>${esc(h.name)}</span>${remotes}${track}</span>`
     )
   }
   for (const rm of r.remotes) {
@@ -869,19 +877,50 @@ function localBranchMenu(name, item) {
   const cur = headLabel()
   const ref = state.data.refs.find((r) => r.type === 'head' && r.name === name)
   const remotes = state.data.remotes
+  const elsewhere = state.worktreeOf.get(name)
+  const ahead = Number(/ahead (\d+)/.exec(ref?.track || '')?.[1] || 0)
+  const behind = Number(/behind (\d+)/.exec(ref?.track || '')?.[1] || 0)
   const menu = [
-    { title: `Branch ${name}` },
-    { label: 'Checkout', hint: 'double-click', disabled: isCurrent, run: () => runAction('checkout', { branch: name }, `Switched to ${name}`) },
+    { title: elsewhere ? `Branch ${name} · checked out in ${elsewhere}` : `Branch ${name}` },
+    {
+      label: 'Checkout',
+      hint: elsewhere ? 'in another worktree' : 'double-click',
+      disabled: isCurrent || Boolean(elsewhere),
+      run: () => runAction('checkout', { branch: name }, `Switched to ${name}`)
+    },
     { label: `Merge into ${cur}…`, disabled: isCurrent, run: () => mergeDialog(name, name) },
     { label: `Rebase ${cur} onto ${name}…`, disabled: isCurrent, run: () => rebaseDialog(name, name) },
     '-'
   ]
   if (isCurrent && ref?.upstream) menu.push({ label: `Pull from ${ref.upstream}…`, run: () => pullDialog(ref) })
+  // Sync with the tracked branch without checking it out (runs in its worktree if it has one).
+  if (ref?.upstream && ref.track !== 'gone') {
+    menu.push(
+      {
+        label: `Fast-forward to ${ref.upstream}`,
+        hint: behind ? `↓${behind}` : 'up to date',
+        disabled: !behind || ahead > 0,
+        run: () => syncBranchDialog(ref, 'ff')
+      },
+      {
+        label: `Reset to ${ref.upstream}…`,
+        danger: true,
+        disabled: !ahead && !behind,
+        run: () => syncBranchDialog(ref, 'reset')
+      }
+    )
+  }
   if (remotes.length) menu.push({ label: 'Push…', run: () => pushDialog(name, ref) })
   menu.push(
     { label: 'Create branch from here…', run: () => createBranchDialog(item.h, name) },
     { label: 'Rename…', run: () => renameDialog(name) },
-    { label: 'Delete…', danger: true, disabled: isCurrent, run: () => deleteBranchDialog(name) }
+    {
+      label: 'Delete…',
+      hint: elsewhere ? 'in another worktree' : '',
+      danger: true,
+      disabled: isCurrent || Boolean(elsewhere),
+      run: () => deleteBranchDialog(name)
+    }
   )
   for (const remote of ref?.syncedRemotes ?? []) {
     menu.push('-', { label: `Delete ${remote}/${name} from ${remote}…`, danger: true, run: () => deleteRemoteBranchDialog(`${remote}/${name}`) })
@@ -890,14 +929,80 @@ function localBranchMenu(name, item) {
   return menu
 }
 
+/** Fast-forward or reset a local branch to its upstream, wherever it is checked out. */
+function syncBranchDialog(ref, mode) {
+  const elsewhere = state.worktreeOf.get(ref.name)
+  const here = state.currentBranch?.name === ref.name
+  const where = elsewhere
+    ? `It is checked out in another worktree, so this runs there:<br><code>${esc(elsewhere)}</code>`
+    : here
+      ? 'It is checked out here.'
+      : 'It is not checked out anywhere, so only the branch moves; no files change.'
+  const checkedOut = Boolean(elsewhere) || here
+  if (mode === 'ff') {
+    confirmAction({
+      title: `Fast-forward ${ref.name} to ${ref.upstream}`,
+      text: `${where}`,
+      fields: [{ type: 'check', key: 'fetch', label: `Fetch ${ref.upstream.split('/')[0]} first`, value: true }],
+      confirmLabel: 'Fast-forward',
+      build: (v) => ({ action: 'syncBranch', args: { branch: ref.name, mode: 'ff', fetch: v.fetch } }),
+      success: `${ref.name} is now at ${ref.upstream}`
+    })
+    return
+  }
+  confirmAction({
+    title: `Reset ${ref.name} to ${ref.upstream}?`,
+    text: `${where}<br>${esc(ref.name)} will point exactly where ${esc(ref.upstream)} does. Commits only on ${esc(ref.name)}${ref.track ? ` (${esc(ref.track)})` : ''} leave the branch.`,
+    fields: [
+      { type: 'check', key: 'fetch', label: `Fetch ${ref.upstream.split('/')[0]} first`, value: true },
+      ...(checkedOut
+        ? [
+            {
+              type: 'check',
+              key: 'discard',
+              label: 'Discard uncommitted changes in that worktree',
+              hint: 'Needed only if it has changes; they are lost (git reset --hard).',
+              value: false
+            }
+          ]
+        : [])
+    ],
+    danger: true,
+    confirmLabel: 'Reset',
+    build: (v) => ({ action: 'syncBranch', args: { branch: ref.name, mode: 'reset', fetch: v.fetch, discard: Boolean(v.discard) } }),
+    success: `${ref.name} reset to ${ref.upstream}`
+  })
+}
+
 function remoteBranchMenu(full, item) {
   const cur = headLabel()
   const local = full.slice(full.indexOf('/') + 1)
   const exists = state.data.refs.some((r) => r.type === 'head' && r.name === local)
+  const tracker = state.trackedBy.get(full)
+  const behind = Number(/behind (\d+)/.exec(tracker?.track || '')?.[1] || 0)
+  const ahead = Number(/ahead (\d+)/.exec(tracker?.track || '')?.[1] || 0)
+  const syncItems = tracker
+    ? [
+        {
+          label: `Fast-forward ${tracker.name} to this`,
+          hint: behind ? `↓${behind}` : 'up to date',
+          disabled: !behind || ahead > 0,
+          run: () => syncBranchDialog(tracker, 'ff')
+        },
+        { label: `Reset ${tracker.name} to this…`, danger: true, disabled: !ahead && !behind, run: () => syncBranchDialog(tracker, 'reset') },
+        '-'
+      ]
+    : []
   return [
     { title: `Remote branch ${full}` },
+    ...syncItems,
     exists
-      ? { label: `Checkout ${local}`, disabled: currentName() === local, run: () => runAction('checkout', { branch: local }, `Switched to ${local}`) }
+      ? {
+          label: `Checkout ${local}`,
+          hint: state.worktreeOf.get(local) ? 'in another worktree' : '',
+          disabled: currentName() === local || state.worktreeOf.has(local),
+          run: () => runAction('checkout', { branch: local }, `Switched to ${local}`)
+        }
       : { label: `Checkout as local ${local}`, run: () => runAction('checkoutRemote', { local, remoteBranch: full }, `Switched to new branch ${local}`) },
     { label: 'Checkout as new branch…', run: () => checkoutRemoteDialog(full) },
     { label: `Merge into ${cur}…`, run: () => mergeDialog(full, full) },

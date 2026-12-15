@@ -1,5 +1,7 @@
 // Git commands the panel needs, and parsers for their output.
 
+import { parseWorktrees } from './branch-sync.mjs'
+
 const US = '\x1f'
 const RS = '\x1e'
 
@@ -36,6 +38,7 @@ export function graphCommands({ limit, skip, scope, showRemotes, showTags, selec
     ['rev-parse', '-q', '--verify', 'REVERT_HEAD'],
     ['remote'],
     ['stash', 'list', `--format=%H${'%x1f'}%P${'%x1f'}%gd${'%x1f'}%at${'%x1f'}%an${'%x1f'}%s`],
+    ['worktree', 'list', '--porcelain'],
     ['log', '--date-order', LOG_FORMAT, `--max-count=${limit + 1}`, `--skip=${skip}`, ...revs, '--'],
     ...compare
   ]
@@ -48,7 +51,7 @@ export function selectedRef(r) {
 }
 
 export function parseGraph(results, { limit }) {
-  const [top, sym, head, refs, status, merge, rebase, pick, revert, remotes, stash, log, compare] = results
+  const [top, sym, head, refs, status, merge, rebase, pick, revert, remotes, stash, worktrees, log, compare] = results
   if (top.code !== 0) {
     return { ok: false, error: { kind: 'not_repo', message: top.err || 'Not a Git repository' } }
   }
@@ -108,6 +111,8 @@ export function parseGraph(results, { limit }) {
       untracked: changes.filter((l) => l.startsWith('??')).length
     },
     operation,
+    // Where each branch is checked out; another worktree's branch can't be checked out here.
+    worktrees: worktrees.code === 0 ? parseWorktrees(worktrees.out).filter((w) => !w.bare) : [],
     commits,
     hasMore,
     // Two picked branches: commits only on the first (left) and only on the second (right).

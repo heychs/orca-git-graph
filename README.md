@@ -60,7 +60,9 @@ Git URL이나 개발 폴더로 이미 설치했다면 먼저 지우고 카탈로
 **우클릭 Git 작업** (실행 전 확인 창에 실제 실행할 `git` 명령을 그대로 보여 줌)
 - 커밋: detached checkout, 브랜치/태그 생성, 현재 브랜치로 merge, rebase, cherry-pick, revert, reset(soft/mixed/hard), SHA·제목 복사
 - 로컬 브랜치: checkout(더블클릭도 가능), merge, rebase, pull(ff-only/merge/rebase), push(-u, force-with-lease), 이름 변경, 삭제, 원격 브랜치 삭제
-- 원격 브랜치: 로컬 추적 브랜치로 checkout, merge, rebase, 원격에서 삭제
+  - **Fast-forward to origin/…**, **Reset to origin/…**: 체크아웃하지 않고 추적 브랜치에 맞춤. 다른 워크트리에 체크아웃된 브랜치는 그 워크트리에서 실행(폴더 아이콘으로 표시). 그 워크트리에 커밋 안 한 변경이 있으면 Reset은 "Discard uncommitted changes"를 체크해야만 실행
+  - 다른 워크트리에 체크아웃된 브랜치는 Checkout과 Delete가 비활성화됨
+- 원격 브랜치: 로컬 추적 브랜치로 checkout, merge, rebase, 원격에서 삭제, 이 원격을 추적하는 로컬 브랜치를 여기로 fast-forward / reset
 - 태그: checkout, merge, push, 로컬/원격 삭제
 - 커밋되지 않은 변경: stash, stash pop
 - stash: apply, apply --index, pop, stash에서 브랜치 만들기, drop

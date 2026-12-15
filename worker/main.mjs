@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { createTrace, runDiagnostics } from './diagnostics.mjs'
 import { buildSnapshot, writeSnapshot } from './diff-snapshot.mjs'
+import { planBranchSync } from './branch-sync.mjs'
 import {
   actionCommands,
   detailCommands,
@@ -394,7 +395,13 @@ export default function activate(orca) {
   }))
 
   // The exact commands an action would run, shown in the confirmation dialog before it runs.
-  handle('git.preview', async (input = {}) => {
+  handle('git.preview', async (input = {}, { signal }) => {
+    if (input.action === 'syncBranch') {
+      const { target, error } = await resolveTarget()
+      if (error) return { ok: false, error }
+      const plan = await planBranchSync(target, input.args, (t, c) => runGit(t, c, { signal, timeoutMs: 30000, quiet: true }))
+      return plan.error ? { ok: false, error: { kind: 'invalid', message: plan.error } } : { ok: true, commands: plan.lines }
+    }
     try {
       const commands = actionCommands(input.action, input.args)
       const q = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)
@@ -408,8 +415,23 @@ export default function activate(orca) {
     const { info, target, error } = await resolveTarget()
     if (error) return { ok: false, info, error }
     try {
-      const commands = actionCommands(input.action, input.args)
-      const results = await runGit(target, commands, { signal, timeoutMs: 110000, stopOnError: true })
+      let results
+      if (input.action === 'syncBranch') {
+        // Possibly in another worktree: plan (which re-reads where the branch is checked out,
+        // never trusting a path from the panel), then run each step where it belongs.
+        const plan = await planBranchSync(target, input.args, (t, c) => runGit(t, c, { signal, timeoutMs: 30000 }))
+        if (plan.error) return { ok: false, info, error: { kind: 'invalid', message: plan.error } }
+        results = []
+        for (const step of plan.steps) {
+          const r = await runGit(step.target, step.commands, { signal, timeoutMs: 110000, stopOnError: true })
+          results.push(...r)
+          if (r.some((x) => x.code !== 0)) break
+        }
+        trace.add('sync-branch', { branch: input.args?.branch, mode: input.args?.mode, where: plan.where, lines: plan.lines.join(' ; ') })
+      } else {
+        const commands = actionCommands(input.action, input.args)
+        results = await runGit(target, commands, { signal, timeoutMs: 110000, stopOnError: true })
+      }
       const failed = results.find((r) => r.code !== 0)
       const output = results
         .map((r) => [r.out, r.err].filter((x) => x && x.trim()).join('\n'))
