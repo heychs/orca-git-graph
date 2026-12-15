@@ -18,6 +18,18 @@
       ],
       "releases": [
         {
+          "version": "0.11.0",
+          "commit": "871ca8ce2bae9bec9990ee1450b241930686b063",
+          "contentHash": "c4f18b6a5ecf11f77c828ec4a669872a0f902f5381be1798274521752da679d7",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Remote Git Graph",
+          "license": "MIT",
+          "repository": "https://github.com/heychs/orca-git-graph",
+          "updatedAt": "2026-12-15T01:19:38+00:00",
+          "changelog": "Fast-forward or reset a branch to its upstream from its menu, even when it is checked out in another worktree."
+        },
+        {
           "version": "0.10.0",
           "commit": "90575b3183370f680557e6029c38c03a038c9ec9",
           "contentHash": "ebc0c42124cc002f9a08ebccc432775a07264bed0cc19f4f5804d030a36cf0de",
