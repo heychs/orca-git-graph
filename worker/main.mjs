@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { createTrace, runDiagnostics } from './diagnostics.mjs'
 import { buildSnapshot, writeSnapshot } from './diff-snapshot.mjs'
-import { planBranchSync } from './branch-sync.mjs'
+import { inspectWorktreeRemoval, planBranchSync, planWorktreeRemoval } from './branch-sync.mjs'
 import {
   actionCommands,
   detailCommands,
@@ -394,8 +394,22 @@ export default function activate(orca) {
     text: await runDiagnostics(orca, { trace, settings, hostMap, resolveTarget, runGit, graphCommands })
   }))
 
+  // What removing a branch's worktree would lose, for the warning before it.
+  handle('worktree.inspect', async (input = {}, { signal }) => {
+    const { target, error } = await resolveTarget()
+    if (error) return { ok: false, error }
+    const facts = await inspectWorktreeRemoval(target, input.branch, (t, c) => runGit(t, c, { signal, timeoutMs: 30000, quiet: true }))
+    return facts.error ? { ok: false, error: { kind: 'invalid', message: facts.error } } : { ok: true, ...facts }
+  })
+
   // The exact commands an action would run, shown in the confirmation dialog before it runs.
   handle('git.preview', async (input = {}, { signal }) => {
+    if (input.action === 'removeWorktreeBranch') {
+      const { target, error } = await resolveTarget()
+      if (error) return { ok: false, error }
+      const plan = await planWorktreeRemoval(target, input.args, (t, c) => runGit(t, c, { signal, timeoutMs: 30000, quiet: true }))
+      return plan.error ? { ok: false, error: { kind: 'invalid', message: plan.error } } : { ok: true, commands: plan.lines }
+    }
     if (input.action === 'syncBranch') {
       const { target, error } = await resolveTarget()
       if (error) return { ok: false, error }
@@ -416,7 +430,12 @@ export default function activate(orca) {
     if (error) return { ok: false, info, error }
     try {
       let results
-      if (input.action === 'syncBranch') {
+      if (input.action === 'removeWorktreeBranch') {
+        const plan = await planWorktreeRemoval(target, input.args, (t, c) => runGit(t, c, { signal, timeoutMs: 30000 }))
+        if (plan.error) return { ok: false, info, error: { kind: 'invalid', message: plan.error } }
+        results = await runGit(target, plan.steps[0].commands, { signal, timeoutMs: 110000, stopOnError: true })
+        trace.add('remove-worktree', { branch: input.args?.branch, path: plan.facts.path, lines: plan.lines.join(' ; ') })
+      } else if (input.action === 'syncBranch') {
         // Possibly in another worktree: plan (which re-reads where the branch is checked out,
         // never trusting a path from the panel), then run each step where it belongs.
         const plan = await planBranchSync(target, input.args, (t, c) => runGit(t, c, { signal, timeoutMs: 30000 }))

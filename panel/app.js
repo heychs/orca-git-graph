@@ -914,19 +914,54 @@ function localBranchMenu(name, item) {
   menu.push(
     { label: 'Create branch from here…', run: () => createBranchDialog(item.h, name) },
     { label: 'Rename…', run: () => renameDialog(name) },
-    {
-      label: 'Delete…',
-      hint: elsewhere ? 'in another worktree' : '',
-      danger: true,
-      disabled: isCurrent || Boolean(elsewhere),
-      run: () => deleteBranchDialog(name)
-    }
+    elsewhere
+      ? { label: 'Delete branch and its worktree…', danger: true, run: () => removeWorktreeBranchDialog(name) }
+      : { label: 'Delete…', danger: true, disabled: isCurrent, run: () => deleteBranchDialog(name) }
   )
   for (const remote of ref?.syncedRemotes ?? []) {
     menu.push('-', { label: `Delete ${remote}/${name} from ${remote}…`, danger: true, run: () => deleteRemoteBranchDialog(`${remote}/${name}`) })
   }
   menu.push('-', { label: 'Copy branch name', run: () => copy(name) })
   return menu
+}
+
+/** Removes the worktree a branch is checked out in, then the branch: two confirmations. */
+async function removeWorktreeBranchDialog(name) {
+  toast('Checking the worktree…')
+  const facts = await request('worktree.inspect', { branch: name }, 40000).catch((e) => ({ ok: false, error: { message: e.message } }))
+  els.toast.classList.add('hidden')
+  if (!facts.ok) return showOutput('Delete branch and worktree', facts.error?.message || 'Failed')
+  const dirty = facts.changes + facts.untracked
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const summary = [
+    `<li>Folder <code>${esc(facts.path)}</code> is deleted.</li>`,
+    dirty ? `<li><b>${plural(facts.changes, 'changed file')}, ${plural(facts.untracked, 'untracked file')}</b> in it ${dirty === 1 ? 'is' : 'are'} lost.</li>` : '<li>It has no uncommitted changes.</li>',
+    facts.unmerged
+      ? `<li><b>${plural(facts.unmerged, 'commit')}</b> on ${esc(name)} ${facts.unmerged === 1 ? 'is' : 'are'} on no other branch or remote and ${facts.unmerged === 1 ? 'is' : 'are'} lost with it.</li>`
+      : `<li>Every commit on ${esc(name)} is also on another branch or remote.</li>`,
+    facts.ignoredCount
+      ? `<li>Ignored files are deleted too: <code>${facts.ignored.map(esc).join('</code> <code>')}</code>${facts.ignoredCount > facts.ignored.length ? ` and ${facts.ignoredCount - facts.ignored.length} more` : ''}</li>`
+      : ''
+  ].join('')
+  confirmAction({
+    title: `Delete ${name} and its worktree`,
+    text: `<ul class="facts">${summary}</ul>`,
+    fields: [
+      ...(dirty ? [{ type: 'check', key: 'force', label: 'Discard uncommitted changes', hint: 'git worktree remove --force', value: false }] : []),
+      ...(facts.unmerged ? [{ type: 'check', key: 'forceBranch', label: 'Delete even if not merged', hint: 'git branch -D', value: false }] : [])
+    ],
+    danger: true,
+    confirmLabel: 'Delete…',
+    build: (v) => ({ action: 'removeWorktreeBranch', args: { branch: name, force: Boolean(v.force), forceBranch: Boolean(v.forceBranch) } }),
+    beforeRun: () =>
+      finalWarning({
+        title: `Delete the worktree at ${facts.path}?`,
+        html: `<p>This can't be undone from Orca.</p><ul class="facts">${summary}</ul>
+          <p>If Orca shows this worktree as a workspace, it leaves the sidebar; close its terminals and agents first.</p>`,
+        confirmLabel: `Delete worktree and ${name}`
+      }),
+    success: `Deleted ${name} and its worktree`
+  })
 }
 
 /** Fast-forward or reset a local branch to its upstream, wherever it is checked out. */
@@ -1157,7 +1192,7 @@ function closeModal() {
  * A confirmation dialog for one git action. `fields` collect input; `build(values)` turns them into
  * `{ action, args }`; the exact command is previewed by the worker as the person types.
  */
-function confirmAction({ title, text = '', warn = '', fields = [], danger = false, confirmLabel = 'Run', build, success }) {
+function confirmAction({ title, text = '', warn = '', fields = [], danger = false, confirmLabel = 'Run', build, success, beforeRun }) {
   const m = els.modal
   m.innerHTML = `<form class="modal" novalidate>
     <h3>${esc(title)}</h3>
@@ -1210,6 +1245,8 @@ function confirmAction({ title, text = '', warn = '', fields = [], danger = fals
     e.preventDefault()
     const spec = build(values())
     const ok = $('dlg-ok')
+    // A last warning, for actions that delete things (shown over this dialog).
+    if (beforeRun && !(await beforeRun(spec, values()))) return
     ok.disabled = true
     ok.textContent = 'Running…'
     const res = await request('git.action', spec, 115000).catch((err) => ({ ok: false, error: { message: err.message } }))
@@ -1241,6 +1278,38 @@ function fieldHtml(f) {
     return `<label class="field"><span>${esc(f.label)}</span><textarea name="${f.key}" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea></label>`
   }
   return `<label class="field"><span>${esc(f.label)}</span><input type="text" name="${f.key}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" spellcheck="false" autocomplete="off"/></label>`
+}
+
+/** A second, final warning over the current dialog. Resolves true only on its red button. */
+function finalWarning({ title, html, confirmLabel }) {
+  return new Promise((resolve) => {
+    const layer = document.createElement('div')
+    layer.className = 'modal-backdrop final'
+    layer.innerHTML = `<div class="modal warning" role="alertdialog">
+      <h3>⚠ ${esc(title)}</h3>
+      <div class="warning-body">${html}</div>
+      <div class="actions">
+        <button type="button" class="btn" data-no>Cancel</button>
+        <button type="button" class="btn danger" data-yes>${esc(confirmLabel)}</button>
+      </div></div>`
+    document.body.appendChild(layer)
+    const done = (answer) => {
+      layer.remove()
+      document.removeEventListener('keydown', onKey, true)
+      resolve(answer)
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        done(false)
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    layer.querySelector('[data-no]').addEventListener('click', () => done(false))
+    layer.querySelector('[data-yes]').addEventListener('click', () => done(true))
+    // Focus Cancel, so Enter doesn't delete by accident.
+    layer.querySelector('[data-no]').focus()
+  })
 }
 
 function showOutput(title, output) {

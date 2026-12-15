@@ -61,7 +61,7 @@ Git URL이나 개발 폴더로 이미 설치했다면 먼저 지우고 카탈로
 - 커밋: detached checkout, 브랜치/태그 생성, 현재 브랜치로 merge, rebase, cherry-pick, revert, reset(soft/mixed/hard), SHA·제목 복사
 - 로컬 브랜치: checkout(더블클릭도 가능), merge, rebase, pull(ff-only/merge/rebase), push(-u, force-with-lease), 이름 변경, 삭제, 원격 브랜치 삭제
   - **Fast-forward to origin/…**, **Reset to origin/…**: 체크아웃하지 않고 추적 브랜치에 맞춤. 다른 워크트리에 체크아웃된 브랜치는 그 워크트리에서 실행(폴더 아이콘으로 표시). 그 워크트리에 커밋 안 한 변경이 있으면 Reset은 "Discard uncommitted changes"를 체크해야만 실행
-  - 다른 워크트리에 체크아웃된 브랜치는 Checkout과 Delete가 비활성화됨
+  - 다른 워크트리에 체크아웃된 브랜치는 Checkout이 비활성화되고, Delete 대신 **Delete branch and its worktree…**가 나옴: 워크트리 폴더(`git worktree remove`)와 브랜치를 함께 삭제. 잃게 될 것(커밋 안 한 변경, 이 브랜치에만 있는 커밋, `.env` 같은 무시된 파일)을 미리 보여 주고, 확인 창 뒤에 최종 경고를 한 번 더 띄움. 메인 워크트리와 지금 워크트리는 삭제 불가
 - 원격 브랜치: 로컬 추적 브랜치로 checkout, merge, rebase, 원격에서 삭제, 이 원격을 추적하는 로컬 브랜치를 여기로 fast-forward / reset
 - 태그: checkout, merge, push, 로컬/원격 삭제
 - 커밋되지 않은 변경: stash, stash pop

@@ -959,3 +959,32 @@ html:not(.dark) .ref.current {
   margin: 2px 4px;
   color: var(--muted);
 }
+
+/* ---------- final warning ---------- */
+.modal-backdrop.final {
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.55);
+}
+.modal.warning {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger), 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.modal.warning h3 {
+  color: var(--danger);
+}
+.warning-body p {
+  margin: 6px 0;
+  color: var(--fg);
+}
+ul.facts {
+  margin: 6px 0 4px;
+  padding-left: 18px;
+  color: var(--fg);
+  line-height: 1.5;
+}
+ul.facts li {
+  margin: 2px 0;
+}
+ul.facts code {
+  word-break: break-all;
+}

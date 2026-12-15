@@ -86,3 +86,63 @@ export async function planBranchSync(target, args, run) {
   }
   return { steps, lines, where: holder ? holder.path : null, elsewhere: Boolean(elsewhere), upstream: upstreamShort }
 }
+
+/**
+ * What removing the worktree that has `branch` checked out would throw away, and whether it is
+ * allowed at all. Read fresh from git every time; nothing from the panel is trusted.
+ */
+export async function inspectWorktreeRemoval(target, branch, run) {
+  if (!isRefName(branch)) return { error: `Invalid branch: ${branch}` }
+  const [top, wts] = await run(target, [
+    ['rev-parse', '--show-toplevel'],
+    ['worktree', 'list', '--porcelain']
+  ])
+  const all = parseWorktrees(wts.out)
+  const holder = all.find((w) => w.branch === branch)
+  if (!holder) return { error: `${branch} is not checked out in any worktree` }
+  if (same(holder.path, top.out.trim())) return { error: `${branch} is checked out in this worktree; switch to another branch first` }
+  // The first entry is the main worktree (the repository itself): git never removes it.
+  if (all[0] && same(all[0].path, holder.path)) return { error: `${holder.path} is the main worktree of the repository; it can't be removed` }
+  const wtTarget = { ...target, cwd: holder.path }
+  const [status, ignored] = await run(wtTarget, [
+    ['status', '--porcelain=v1', '--untracked-files=all'],
+    ['status', '--porcelain=v1', '--ignored=traditional', '--untracked-files=normal']
+  ])
+  const [unmerged] = await run(target, [
+    // Commits on this branch that no other branch or remote branch has.
+    ['rev-list', '--count', `refs/heads/${branch}`, '--not', `--exclude=${branch}`, '--branches', '--remotes']
+  ])
+  const changes = status.code === 0 ? status.out.split('\n').filter(Boolean) : []
+  const ignoredTop = ignored.code === 0
+    ? ignored.out.split('\n').filter((l) => l.startsWith('!! ')).map((l) => l.slice(3))
+    : []
+  return {
+    path: holder.path,
+    reachable: status.code === 0,
+    changes: changes.filter((l) => !l.startsWith('??')).length,
+    untracked: changes.filter((l) => l.startsWith('??')).length,
+    ignored: ignoredTop.slice(0, 12),
+    ignoredCount: ignoredTop.length,
+    unmerged: unmerged.code === 0 ? Number(unmerged.out.trim()) || 0 : null
+  }
+}
+
+/** The commands that remove the worktree and then the branch, after checking it is allowed. */
+export async function planWorktreeRemoval(target, args, run) {
+  const facts = await inspectWorktreeRemoval(target, args?.branch, run)
+  if (facts.error) return facts
+  const dirty = facts.changes + facts.untracked
+  if (dirty && !args.force) {
+    return { error: `${facts.path} has ${dirty} uncommitted or untracked file${dirty > 1 ? 's' : ''}. Tick "Discard uncommitted changes" to remove it anyway.`, facts }
+  }
+  if (facts.unmerged && !args.forceBranch) {
+    return { error: `${args.branch} has ${facts.unmerged} commit${facts.unmerged > 1 ? 's' : ''} no other branch has. Tick "Delete even if not merged" to delete it anyway.`, facts }
+  }
+  const remove = ['worktree', 'remove', ...(args.force ? ['--force'] : []), facts.path]
+  const del = ['branch', args.forceBranch ? '-D' : '-d', args.branch]
+  return {
+    facts,
+    steps: [{ target, commands: [remove, del] }],
+    lines: [`git worktree remove ${args.force ? '--force ' : ''}${facts.path}`, `git branch ${args.forceBranch ? '-D' : '-d'} ${args.branch}`]
+  }
+}
