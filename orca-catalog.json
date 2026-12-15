@@ -18,6 +18,18 @@
       ],
       "releases": [
         {
+          "version": "0.10.0",
+          "commit": "90575b3183370f680557e6029c38c03a038c9ec9",
+          "contentHash": "ebc0c42124cc002f9a08ebccc432775a07264bed0cc19f4f5804d030a36cf0de",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Remote Git Graph",
+          "license": "MIT",
+          "repository": "https://github.com/heychs/orca-git-graph",
+          "updatedAt": "2026-12-15T01:14:24+00:00",
+          "changelog": "View option to show remote-only branches in color instead of gray (gray stays the default)."
+        },
+        {
           "version": "0.9.0",
           "commit": "585e0c4dbd0621c5c6386ec098b49b78eafbdd5a",
           "contentHash": "80f512dfda1694622f6e9439169450c5c75b919cb3b0dcf334c6f4e521cb6ce2",
