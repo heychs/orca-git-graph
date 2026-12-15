@@ -18,6 +18,18 @@
       ],
       "releases": [
         {
+          "version": "0.12.0",
+          "commit": "5e123785d100a21ab9732a49dfa04aacf7ae1485",
+          "contentHash": "db5cb695d8d9aa47c75e2958c1bd6a9b5828470d6ad6714db3851dc7bf27cc66",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Remote Git Graph",
+          "license": "MIT",
+          "repository": "https://github.com/heychs/orca-git-graph",
+          "updatedAt": "2026-12-15T01:23:51+00:00",
+          "changelog": "Delete a branch together with the worktree it is checked out in, with a list of what would be lost and a final warning."
+        },
+        {
           "version": "0.11.0",
           "commit": "871ca8ce2bae9bec9990ee1450b241930686b063",
           "contentHash": "c4f18b6a5ecf11f77c828ec4a669872a0f902f5381be1798274521752da679d7",
