@@ -45,6 +45,8 @@ const OPTION_DEFAULTS = {
   dateMode: 'relative',
   showMeta: true,
   scale: 1,
+  // Branches only on the remote (no local branch) drawn gray and faint; off draws them in color.
+  dimRemoteOnly: true,
   includeHead: true,
   selectedByRepo: {}
 }
@@ -335,7 +337,7 @@ function layoutRows() {
     complete,
     colorHint: laneColorFor,
     pinned,
-    isDim: (c) => !local.has(c.h)
+    isDim: state.options.dimRemoteOnly ? (c) => !local.has(c.h) : undefined
   })
   // Each local branch's lane color, and which local branch tracks each remote branch.
   state.headColor = new Map()
@@ -541,7 +543,8 @@ function refBadges(item, row) {
     const local = state.trackedBy.get(rm.name)
     const short = rm.name.slice(rm.name.indexOf('/') + 1)
     // Only on the remote: no local branch tracks it or has its name. Drawn gray, like its lane.
-    const remoteOnly = !local && !state.data.refs.some((r) => r.type === 'head' && r.name === short)
+    const remoteOnly =
+      state.options.dimRemoteOnly && !local && !state.data.refs.some((r) => r.type === 'head' && r.name === short)
     const c = local ? state.headColor.get(local.name) ?? color : color
     const title = local
       ? `${rm.name} (remote) · tracked by ${local.name}${local.track ? `: ${local.name} is ${local.track}` : ''}`
@@ -1549,6 +1552,16 @@ els.options.addEventListener('click', (e) => {
       { label: `${check(o.showRemotes)}Remote branches`, disabled: o.scope !== 'all', run: () => set({ showRemotes: !o.showRemotes }) },
       { label: `${check(o.showTags)}Tags`, disabled: o.scope !== 'all', run: () => set({ showTags: !o.showTags }) },
       '-',
+      {
+        label: `${check(o.dimRemoteOnly)}Gray out remote-only branches`,
+        run: () => {
+          set({ dimRemoteOnly: !o.dimRemoteOnly }, false)
+          if (state.data) {
+            layoutRows()
+            render()
+          }
+        }
+      },
       { label: `${check(o.showMeta)}Author, SHA and date`, run: () => set({ showMeta: !o.showMeta }, false) },
       { label: `${check(o.dateMode === 'relative')}Relative dates`, run: () => set({ dateMode: o.dateMode === 'relative' ? 'absolute' : 'relative' }, false) },
       '-',
