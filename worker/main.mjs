@@ -11,7 +11,8 @@ import {
   graphCommands,
   InputError,
   parseDetails,
-  parseGraph
+  parseGraph,
+  selectedRef
 } from './git-model.mjs'
 
 /** @param {import('orca/worker').OrcaWorkerApi} orca */
@@ -221,9 +222,11 @@ export default function activate(orca) {
     const opts = {
       limit,
       skip: Math.max(0, Number(input.skip) || 0),
-      scope: input.scope === 'current' ? 'current' : 'all',
+      scope: ['current', 'selected'].includes(input.scope) ? input.scope : 'all',
       showRemotes: input.showRemotes !== false,
-      showTags: input.showTags !== false
+      showTags: input.showTags !== false,
+      selected: (Array.isArray(input.selected) ? input.selected : []).slice(0, 20).map(selectedRef).filter(Boolean),
+      includeHead: input.includeHead !== false
     }
     try {
       const results = await runGit(target, graphCommands(opts), { signal, timeoutMs: 60000 })

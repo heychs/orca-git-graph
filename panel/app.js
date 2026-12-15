@@ -20,6 +20,7 @@ const els = {
   modal: $('modal'),
   toast: $('toast'),
   clip: $('clip'),
+  filterbar: $('filterbar'),
   fetch: $('btn-fetch'),
   fetchDot: $('fetch-dot'),
   pull: $('btn-pull'),
@@ -30,11 +31,23 @@ const els = {
   options: $('btn-options')
 }
 
-const ROW_H = 26
+const BASE_ROW = 26
+// Text size: rows, lanes and type all scale with it (View options → Text size).
+const SCALES = [0.85, 0.92, 1, 1.08, 1.17, 1.27, 1.4]
+let ROW_H = BASE_ROW
 const WORKTREE = '*worktree*'
 
 // ---------- view options (kept per plugin in the frame's localStorage) ----------
-const OPTION_DEFAULTS = { scope: 'all', showRemotes: true, showTags: true, dateMode: 'relative', showMeta: true }
+const OPTION_DEFAULTS = {
+  scope: 'all',
+  showRemotes: true,
+  showTags: true,
+  dateMode: 'relative',
+  showMeta: true,
+  scale: 1,
+  includeHead: true,
+  selectedByRepo: {}
+}
 function loadOptions() {
   try {
     return { ...OPTION_DEFAULTS, ...JSON.parse(localStorage.getItem('gg.options') || '{}') }
@@ -127,6 +140,27 @@ function absTime(sec) {
 }
 const shortSha = (h) => h.slice(0, 7)
 
+function applyScale() {
+  const scale = SCALES.includes(state.options.scale) ? state.options.scale : 1
+  state.options.scale = scale
+  ROW_H = Math.round(BASE_ROW * scale)
+  document.documentElement.style.setProperty('--s', String(scale))
+}
+
+// ---------- branch filter (per repository) ----------
+/** Badge color for a branch outside the graph rows: its own lane, or its tracking branch's. */
+function branchColor(type, name) {
+  if (type === 'remote') {
+    const local = state.trackedBy?.get(name)
+    if (local) return state.headColor.get(local.name) ?? 'var(--lane-9)'
+  }
+  return state.headColor?.get(name) ?? 'var(--lane-9)'
+}
+
+function selectionFor(root) {
+  return (root && state.options.selectedByRepo?.[root]) || []
+}
+
 // ---------- loading ----------
 async function load({ reset = false, keepScroll = true } = {}) {
   if (state.loading) {
@@ -147,19 +181,34 @@ async function load({ reset = false, keepScroll = true } = {}) {
       skip: 0,
       scope: state.options.scope,
       showRemotes: state.options.showRemotes,
-      showTags: state.options.showTags
+      showTags: state.options.showTags,
+      selected: selectionFor(state.lastRoot),
+      includeHead: state.options.includeHead
     })
     if (generation !== state.generation) return
     if (!res.ok) {
       showError(res)
       return
     }
+    // The filter is kept per repository; after switching to another one, ask again with its own.
+    if (
+      state.options.scope === 'selected' &&
+      res.root !== state.lastRoot &&
+      JSON.stringify(selectionFor(res.root)) !== JSON.stringify(selectionFor(state.lastRoot))
+    ) {
+      state.lastRoot = res.root
+      state.loading = false
+      els.refresh.classList.remove('busy')
+      return load({ reset: true })
+    }
+    state.lastRoot = res.root
     state.data = res
     buildModel()
     renderHeader()
     renderBanner()
     els.empty.classList.add('hidden')
     layoutRows()
+    renderFilterBar()
     if (!keepScroll || reset) els.graph.scrollTop = 0
     else els.graph.scrollTop = scrollTop
     applySearch(false)
@@ -181,7 +230,8 @@ async function load({ reset = false, keepScroll = true } = {}) {
 function buildModel() {
   const d = state.data
   const items = []
-  if (d.uncommitted.total > 0 && d.head) {
+  // Uncommitted changes hang off HEAD, so only when HEAD's commit is in the list.
+  if (d.uncommitted.total > 0 && d.head && d.commits.some((c) => c.h === d.head)) {
     items.push({ h: WORKTREE, p: [d.head], virtual: true, s: '', an: '', at: Date.now() / 1000 })
   }
   for (const c of d.commits) items.push(c)
@@ -261,6 +311,15 @@ function layoutRows() {
     sha = state.items[state.index.get(sha)].p[0]
   }
   state.layout = layoutGraph(state.items, { complete, colorHint: laneColorFor, pinned })
+  // Each local branch's lane color, and which local branch tracks each remote branch.
+  state.headColor = new Map()
+  state.trackedBy = new Map()
+  for (const ref of state.data.refs) {
+    if (ref.type !== 'head') continue
+    const i = state.index.get(ref.sha)
+    if (i !== undefined) state.headColor.set(ref.name, `var(--lane-${state.layout.rows[i].color})`)
+    if (ref.upstream) state.trackedBy.set(ref.upstream, ref)
+  }
   const lanes = Math.max(1, state.layout.maxWidth)
   state.laneW = lanes <= 12 ? 14 : Math.max(6, Math.floor(168 / lanes))
   state.graphW = Math.ceil(lanes * state.laneW + 8)
@@ -343,6 +402,7 @@ function showError(res) {
   els.rows.innerHTML = ''
   els.spacer.style.height = '0px'
   els.banner.classList.add('hidden')
+  els.filterbar.classList.add('hidden')
   closeDetails()
   const info = res.info || {}
   els.repoName.textContent = info.project || info.name || 'Git Graph'
@@ -383,7 +443,8 @@ function segPath(x1, y1, x2, y2) {
 }
 
 function laneSvg(item, row) {
-  const H = ROW_H
+  // Drawn at the base row size; the <svg> box scales it to the text size.
+  const H = BASE_ROW
   const mid = H / 2
   let paths = ''
   const virtual = item.virtual
@@ -410,9 +471,10 @@ function laneSvg(item, row) {
   } else {
     node = `<circle cx="${cx}" cy="${mid}" r="4" fill="${color}" stroke="var(--bg)" stroke-width="1.2"/>`
   }
-  return `<svg class="lanes" width="${state.graphW}" viewBox="0 0 ${state.graphW} ${H}"><g fill="none" stroke-width="1.8" stroke-linecap="round">${paths}</g>${node}</svg>`
+  return `<svg class="lanes" width="${(state.graphW * state.options.scale).toFixed(2)}" height="${ROW_H}" viewBox="0 0 ${state.graphW} ${H}" preserveAspectRatio="none"><g fill="none" stroke-width="1.8" stroke-linecap="round">${paths}</g>${node}</svg>`
 }
 
+const CLOUD_ICON = '<svg viewBox="0 0 12 12"><path d="M3.6 9.5h-.2a2.2 2.2 0 0 1-.3-4.4 3.2 3.2 0 0 1 6-.6 2.1 2.1 0 0 1 .3 5z"/></svg>'
 const TAG_ICON = '<svg viewBox="0 0 12 12"><path d="M1.5 1.5h4l5 5-4 4-5-5zM4 4h.01"/></svg>'
 
 const STASH_ICON = '<svg viewBox="0 0 12 12"><path d="M2 4.5h8v5.5H2zM1.5 2h9v2.5h-9zM5 6.5h2"/></svg>'
@@ -429,22 +491,30 @@ function refBadges(item, row) {
   if (!r) return out.join('')
   const color = `var(--lane-${row.color})`
   for (const h of r.heads) {
-    const track = h.current && h.track ? trackText(h.track) : ''
+    // Ahead/behind on every local branch that tracks one, not only the checked-out one.
+    const track = h.track ? trackText(h.track) : ''
     const remotes = h.syncedRemotes.length ? `<span class="remotes">⇄ ${esc(h.syncedRemotes.join(', '))}</span>` : ''
     const title = [
       h.current ? `${h.name} (checked out)` : h.name,
-      h.upstream ? `tracks ${h.upstream}${h.track ? ` [${h.track}]` : ''}` : '',
+      h.upstream ? `tracks ${h.upstream}${h.track ? ` [${h.track}]` : ' (up to date)'}` : 'no upstream',
       h.syncedRemotes.length ? `same commit as ${h.syncedRemotes.map((x) => `${x}/${h.name}`).join(', ')}` : ''
     ]
       .filter(Boolean)
       .join('\n')
     out.push(
-      `<span class="ref${h.current ? ' current' : ''}" style="--c:${color}" data-ref-type="head" data-ref="${esc(h.name)}" title="${esc(title)}"><span>${esc(h.name)}</span>${remotes}${track}</span>`
+      `<span class="ref${h.current ? ' current' : ''}${h.track && h.track !== 'gone' ? ' diverged' : ''}" style="--c:${state.headColor.get(h.name) ?? color}" data-ref-type="head" data-ref="${esc(h.name)}" title="${esc(title)}"><span>${esc(h.name)}</span>${remotes}${track}</span>`
     )
   }
   for (const rm of r.remotes) {
+    // A remote branch that a local branch tracks takes that branch's color, so origin/main is
+    // easy to find next to main; the tooltip says how far apart they are.
+    const local = state.trackedBy.get(rm.name)
+    const c = local ? state.headColor.get(local.name) ?? color : color
+    const title = local
+      ? `${rm.name} (remote) · tracked by ${local.name}${local.track ? `: ${local.name} is ${local.track}` : ''}`
+      : `${rm.name} (remote)`
     out.push(
-      `<span class="ref remote" style="--c:${color}" data-ref-type="remote" data-ref="${esc(rm.name)}" title="${esc(rm.name)} (remote)"><span>${esc(rm.name)}</span></span>`
+      `<span class="ref remote${local ? ' tracked' : ''}" style="--c:${c}" data-ref-type="remote" data-ref="${esc(rm.name)}" title="${esc(title)}">${CLOUD_ICON}<span>${esc(rm.name)}</span></span>`
     )
   }
   for (const t of r.tags) {
@@ -1435,12 +1505,22 @@ els.options.addEventListener('click', (e) => {
       { title: 'Show' },
       { label: `${check(o.scope === 'all')}All branches`, run: () => set({ scope: 'all' }) },
       { label: `${check(o.scope === 'current')}Current branch only`, run: () => set({ scope: 'current' }) },
+      {
+        label: `${check(o.scope === 'selected')}Selected branches…`,
+        hint: selectionFor(state.lastRoot).length ? `${selectionFor(state.lastRoot).length}` : '',
+        run: openBranchPicker
+      },
       '-',
-      { label: `${check(o.showRemotes)}Remote branches`, disabled: o.scope === 'current', run: () => set({ showRemotes: !o.showRemotes }) },
-      { label: `${check(o.showTags)}Tags`, disabled: o.scope === 'current', run: () => set({ showTags: !o.showTags }) },
+      { label: `${check(o.showRemotes)}Remote branches`, disabled: o.scope !== 'all', run: () => set({ showRemotes: !o.showRemotes }) },
+      { label: `${check(o.showTags)}Tags`, disabled: o.scope !== 'all', run: () => set({ showTags: !o.showTags }) },
       '-',
       { label: `${check(o.showMeta)}Author, SHA and date`, run: () => set({ showMeta: !o.showMeta }, false) },
       { label: `${check(o.dateMode === 'relative')}Relative dates`, run: () => set({ dateMode: o.dateMode === 'relative' ? 'absolute' : 'relative' }, false) },
+      '-',
+      { title: `Text size · ${Math.round(o.scale * 100)}%` },
+      { label: 'Larger', hint: 'Ctrl +', disabled: o.scale >= SCALES[SCALES.length - 1], run: () => stepScale(1) },
+      { label: 'Smaller', hint: 'Ctrl −', disabled: o.scale <= SCALES[0], run: () => stepScale(-1) },
+      { label: 'Reset', hint: 'Ctrl 0', disabled: o.scale === 1, run: () => stepScale(0) },
       '-',
       { label: 'Diagnostics…', run: openDiagnostics },
       { label: 'Recent activity log…', run: openActivityLog }
@@ -1450,6 +1530,137 @@ els.options.addEventListener('click', (e) => {
   )
   e.stopPropagation()
 })
+
+// ---------- text size ----------
+function stepScale(dir) {
+  const i = SCALES.indexOf(state.options.scale)
+  const next = dir === 0 ? 1 : SCALES[Math.min(SCALES.length - 1, Math.max(0, (i < 0 ? 2 : i) + dir))]
+  if (next === state.options.scale) return
+  // Keep the same commit at the top of the view.
+  const firstRow = Math.floor(els.graph.scrollTop / ROW_H)
+  state.options.scale = next
+  saveOptions()
+  applyScale()
+  if (state.data) {
+    layoutRows()
+    els.graph.scrollTop = firstRow * ROW_H
+    render()
+  }
+  toast(`Text size ${Math.round(next * 100)}%`)
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+  if (e.key === '=' || e.key === '+') stepScale(1)
+  else if (e.key === '-' || e.key === '_') stepScale(-1)
+  else if (e.key === '0') stepScale(0)
+  else return
+  e.preventDefault()
+  e.stopPropagation()
+})
+
+// ---------- branch picker ----------
+function openBranchPicker() {
+  if (!state.data) return
+  const root = state.data.root
+  const chosen = new Set(selectionFor(root).map((r) => `${r.type}:${r.name}`))
+  const heads = state.data.refs.filter((r) => r.type === 'head')
+  const remotes = state.data.refs.filter((r) => r.type === 'remote')
+  // Common long-lived branches first, then the rest alphabetically.
+  const rank = (name) => {
+    const base = name.slice(name.indexOf('/') + 1)
+    const i = ['main', 'master', 'staging', 'develop', 'dev', 'release'].indexOf(base)
+    return i < 0 ? 99 : i
+  }
+  const sort = (list) => [...list].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
+  const item = (r) => {
+    const key = `${r.type}:${r.name}`
+    const current = r.type === 'head' && r.current
+    return `<label class="pick" data-name="${esc(r.name.toLowerCase())}"><input type="checkbox" value="${esc(key)}" ${chosen.has(key) ? 'checked' : ''}/>
+      <span class="ref${r.type === 'remote' ? ' remote' : ''}${current ? ' current' : ''}" style="--c:${branchColor(r.type, r.name)}">${r.type === 'remote' ? CLOUD_ICON : ''}<span>${esc(r.name)}</span></span>
+      ${r.type === 'head' && r.track ? `<small>${esc(r.track)}</small>` : ''}</label>`
+  }
+  els.modal.innerHTML = `<form class="modal wide picker" novalidate>
+    <h3>Show selected branches</h3>
+    <p>Only commits on these branches are drawn. Pick two (e.g. <code>main</code> and <code>staging</code>) to see how many commits each has that the other doesn't.</p>
+    <input type="text" class="pick-filter" placeholder="Filter branches…" spellcheck="false" autocomplete="off" />
+    <div class="pick-list">
+      <div class="pick-head">Local</div>${sort(heads).map(item).join('') || '<p class="none">No local branches</p>'}
+      <div class="pick-head">Remote</div>${sort(remotes).map(item).join('') || '<p class="none">No remote branches</p>'}
+    </div>
+    <label class="check"><input type="checkbox" name="includeHead" ${state.options.includeHead ? 'checked' : ''}/><span>Also show the checked-out commit (HEAD)</span></label>
+    <div class="actions">
+      <button type="button" class="btn" data-clear>Show all branches</button>
+      <span style="flex:1"></span>
+      <button type="button" class="btn" data-cancel>Cancel</button>
+      <button type="submit" class="btn primary">Show</button>
+    </div>
+  </form>`
+  els.modal.classList.remove('hidden')
+  const form = els.modal.querySelector('form')
+  const filter = form.querySelector('.pick-filter')
+  filter.addEventListener('input', () => {
+    const q = filter.value.trim().toLowerCase()
+    form.querySelectorAll('.pick').forEach((el) => el.classList.toggle('hidden', Boolean(q) && !el.dataset.name.includes(q)))
+  })
+  form.querySelector('[data-cancel]').addEventListener('click', closeModal)
+  form.querySelector('[data-clear]').addEventListener('click', () => {
+    state.options.scope = 'all'
+    saveOptions()
+    closeModal()
+    load({ reset: true })
+  })
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const picked = [...form.querySelectorAll('.pick-list input:checked')].map((el) => {
+      const [type, ...rest] = el.value.split(':')
+      return { type, name: rest.join(':') }
+    })
+    state.options.selectedByRepo = { ...(state.options.selectedByRepo || {}), [root]: picked }
+    state.options.includeHead = form.elements.namedItem('includeHead').checked
+    state.options.scope = picked.length ? 'selected' : 'all'
+    saveOptions()
+    closeModal()
+    load({ reset: true })
+  })
+  filter.focus()
+}
+
+/** The bar under the search box while a branch filter is on: what is shown, and the comparison. */
+function renderFilterBar() {
+  const bar = els.filterbar
+  const picked = selectionFor(state.data?.root)
+  if (!state.data || state.options.scope !== 'selected' || !picked.length) {
+    bar.classList.add('hidden')
+    return
+  }
+  const badge = (r) =>
+    `<span class="ref${r.type === 'remote' ? ' remote' : ''}" style="--c:${branchColor(r.type, r.name)}">${r.type === 'remote' ? CLOUD_ICON : ''}<span>${esc(r.name)}</span></span>`
+  const missing = picked.filter((p) => !state.data.refs.some((r) => r.type === p.type && r.name === p.name))
+  let compare = ''
+  const c = state.data.compare
+  if (picked.length === 2 && c) {
+    const [a, b] = picked
+    compare =
+      c.left === 0 && c.right === 0
+        ? `<span class="cmp">same commit</span>`
+        : `<span class="cmp" title="Commits on ${esc(a.name)} that are not on ${esc(b.name)}">only in ${esc(a.name)} <b>${c.left}</b></span>
+           <span class="cmp" title="Commits on ${esc(b.name)} that are not on ${esc(a.name)}">only in ${esc(b.name)} <b>${c.right}</b></span>`
+  }
+  bar.innerHTML = `<span class="refs">${picked.map(badge).join('')}${state.options.includeHead ? '<span class="plus">+ HEAD</span>' : ''}</span>
+    ${compare}
+    ${missing.length ? `<span class="cmp warn" title="Deleted or renamed">${missing.length} not found</span>` : ''}
+    <span class="grow"></span>
+    <button class="btn" data-edit>Edit</button>
+    <button class="icon" data-clear title="Show all branches">✕</button>`
+  bar.classList.remove('hidden')
+  bar.querySelector('[data-edit]').addEventListener('click', openBranchPicker)
+  bar.querySelector('[data-clear]').addEventListener('click', () => {
+    state.options.scope = 'all'
+    saveOptions()
+    load({ reset: true })
+  })
+}
 
 // ---------- search ----------
 function applySearch(jump = true) {
@@ -1526,6 +1737,7 @@ function onRepositoryChanged() {
 
 // ---------- start ----------
 async function start() {
+  applyScale()
   await readSettings()
   state.limit = state.pageSize
   heartbeat()

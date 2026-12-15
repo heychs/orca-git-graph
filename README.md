@@ -31,8 +31,10 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 **가독성**
 - 체크아웃된 브랜치의 first-parent 줄기를 항상 맨 왼쪽 직선 레인에 고정
 - 브랜치 이름 기준으로 레인 색 고정 (새로고침해도 같은 브랜치는 같은 색, main/master는 파란색)
-- `main ⇄ origin`: 로컬과 원격이 같은 커밋이면 배지 하나로 합침, 현재 브랜치에 ↑ahead ↓behind 표시
-- 원격 브랜치는 점선, 태그는 태그 아이콘, HEAD 커밋은 강조 노드, 머지 커밋은 속 빈 노드
+- `main ⇄ origin`: 로컬과 원격이 같은 커밋이면 배지 하나로 합침
+- 추적 브랜치가 있는 모든 로컬 브랜치에 ↑ahead ↓behind 표시
+- 원격 브랜치: 구름 아이콘 + 점선 테두리 + 옅은 배경. 로컬 브랜치가 추적 중인 원격(`origin/main` 등)은 그 로컬 브랜치와 같은 색으로 진하게 표시
+- 태그는 태그 아이콘, HEAD 커밋은 강조 노드, 머지 커밋은 속 빈 노드
 - 커밋되지 않은 변경은 맨 위 점선 노드로 표시
 - stash는 만든 커밋에서 갈라져 나온 네모 노드와 `stash@{n}` 배지로 표시
 - 폭에 따라 작성자/SHA/날짜 열을 자동으로 숨김, 검색 시 일치하지 않는 행은 흐리게 (Enter/Shift+Enter로 이동)
@@ -54,6 +56,8 @@ Orca 플러그인 worker는 항상 **desktop 쪽에서** 실행됩니다. 그래
 - merge/rebase/cherry-pick/revert 진행 중이면 상단 배너에서 Continue/Abort
 
 **기타**
+- 보기 옵션 → **Selected branches…**: 고른 브랜치만 그래프에 표시 (저장소마다 따로 기억). 두 개를 고르면 서로에게 없는 커밋 수를 표시 (예: main ↔ staging)
+- 보기 옵션 → **Text size** 또는 Ctrl/Cmd `+` `-` `0`: 글씨·행 높이·그래프를 함께 확대/축소 (85%~140%)
 - 툴바: Pull(↓ 받을 커밋 수), Push(↑ 보낼 커밋 수), Fetch(구름 아이콘, 마지막 fetch 시각·실패 표시), 새로고침, 보기 옵션
   - Pull은 fast-forward로 받고, 갈라진 경우 merge/rebase를 고르는 창을 엽니다
   - Push는 추적 중인 브랜치로 보내고, upstream이 없으면 upstream 설정 창을 엽니다

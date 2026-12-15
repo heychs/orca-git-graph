@@ -7,11 +7,23 @@ export const LOG_FORMAT = `--format=%H${'%x1f'}%P${'%x1f'}%an${'%x1f'}%ae${'%x1f
 const REF_FORMAT = '--format=%(objectname)%1f%(*objectname)%1f%(refname)%1f%(upstream:short)%1f%(upstream:track,nobracket)%1f%(HEAD)'
 
 /** Commands for one graph load, in the order parseGraph expects. */
-export function graphCommands({ limit, skip, scope, showRemotes, showTags }) {
+export function graphCommands({ limit, skip, scope, showRemotes, showTags, selected = [], includeHead = true }) {
+  // Selected branches go in as globs, so a branch deleted since it was picked matches nothing
+  // instead of failing the whole log with "bad revision". A glob without ?, * or [ gets "/*"
+  // added by git, so the last character is wrapped in brackets: refs/heads/mai[n] matches only
+  // refs/heads/main (ref names can't contain brackets themselves).
+  const exact = (full) => `${full.slice(0, -1)}[${full.slice(-1)}]`
+  const selectedRevs = selected.map((r) => `--glob=${exact(r.full)}`)
   const revs =
     scope === 'current'
       ? ['HEAD']
-      : ['--branches', ...(showRemotes ? ['--remotes'] : []), ...(showTags ? ['--tags'] : []), 'HEAD']
+      : scope === 'selected' && selectedRevs.length
+        ? [...selectedRevs, ...(includeHead ? ['HEAD'] : [])]
+        : ['--branches', ...(showRemotes ? ['--remotes'] : []), ...(showTags ? ['--tags'] : []), 'HEAD']
+  const compare =
+    scope === 'selected' && selected.length === 2
+      ? [['rev-list', '--left-right', '--count', `${selected[0].full}...${selected[1].full}`, '--']]
+      : []
   return [
     ['rev-parse', '--show-toplevel'],
     ['symbolic-ref', '-q', '--short', 'HEAD'],
@@ -24,12 +36,19 @@ export function graphCommands({ limit, skip, scope, showRemotes, showTags }) {
     ['rev-parse', '-q', '--verify', 'REVERT_HEAD'],
     ['remote'],
     ['stash', 'list', `--format=%H${'%x1f'}%P${'%x1f'}%gd${'%x1f'}%at${'%x1f'}%an${'%x1f'}%s`],
-    ['log', '--date-order', LOG_FORMAT, `--max-count=${limit + 1}`, `--skip=${skip}`, ...revs, '--']
+    ['log', '--date-order', LOG_FORMAT, `--max-count=${limit + 1}`, `--skip=${skip}`, ...revs, '--'],
+    ...compare
   ]
 }
 
+/** Checks a picked branch and gives its full ref name: {type: 'head'|'remote', name}. */
+export function selectedRef(r) {
+  if (!r || (r.type !== 'head' && r.type !== 'remote') || !isRefName(r.name)) return null
+  return { type: r.type, name: r.name, full: `${r.type === 'head' ? 'refs/heads' : 'refs/remotes'}/${r.name}` }
+}
+
 export function parseGraph(results, { limit }) {
-  const [top, sym, head, refs, status, merge, rebase, pick, revert, remotes, stash, log] = results
+  const [top, sym, head, refs, status, merge, rebase, pick, revert, remotes, stash, log, compare] = results
   if (top.code !== 0) {
     return { ok: false, error: { kind: 'not_repo', message: top.err || 'Not a Git repository' } }
   }
@@ -90,7 +109,12 @@ export function parseGraph(results, { limit }) {
     },
     operation,
     commits,
-    hasMore
+    hasMore,
+    // Two picked branches: commits only on the first (left) and only on the second (right).
+    compare:
+      compare && compare.code === 0 && /^\d+\s+\d+/.test(compare.out.trim())
+        ? { left: Number(compare.out.trim().split(/\s+/)[0]), right: Number(compare.out.trim().split(/\s+/)[1]) }
+        : null
   }
 }
 

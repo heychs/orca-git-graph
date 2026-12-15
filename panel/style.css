@@ -16,7 +16,7 @@
   --radius: var(--orca-radius, 6px);
   --mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   --sans: var(--orca-font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
-  --row-h: 26px;
+  --row-h: calc(26px * var(--s, 1));
 
   /* Lane colors: distinct hues, tuned to read on dark backgrounds. */
   --lane-0: #4c9aff;
@@ -52,7 +52,7 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
-  font: 12px/1.4 var(--sans);
+  font: calc(12px * var(--s, 1)) / 1.4 var(--sans);
   overflow: hidden;
 }
 body {
@@ -92,7 +92,7 @@ button {
 }
 .repo-host {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -156,7 +156,7 @@ button.icon.sync {
   justify-content: center;
 }
 button.icon .count {
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--s, 1));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -219,7 +219,7 @@ button.icon svg {
   right: 16px;
   top: 5px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
 }
 
 .banner {
@@ -317,7 +317,7 @@ button.icon svg {
   gap: 10px;
   margin-left: 10px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
 }
 .meta .author {
   max-width: 110px;
@@ -326,7 +326,7 @@ button.icon svg {
 }
 .meta .sha {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--s, 1));
 }
 .meta .date {
   min-width: 52px;
@@ -355,11 +355,11 @@ button.icon svg {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 17px;
-  max-width: 180px;
-  padding: 0 6px;
-  border-radius: 9px;
-  font-size: 10.5px;
+  height: calc(17px * var(--s, 1));
+  max-width: calc(180px * var(--s, 1));
+  padding: 0 calc(6px * var(--s, 1));
+  border-radius: calc(9px * var(--s, 1));
+  font-size: calc(10.5px * var(--s, 1));
   font-weight: 500;
   line-height: 1;
   border: 1px solid color-mix(in srgb, var(--c) 70%, transparent);
@@ -382,9 +382,27 @@ html:not(.dark) .ref.current {
   color: #fff;
 }
 .ref.remote {
-  background: transparent;
+  /* Remote branches: dashed outline and cloud icon, but tinted and readable. A remote that a
+     local branch tracks takes that branch's color (see app.js) and stands out more. */
+  background: color-mix(in srgb, var(--c) 8%, transparent);
   border-style: dashed;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--fg) 78%, var(--bg));
+}
+.ref.remote.tracked {
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+  border-color: var(--c);
+  color: var(--fg);
+  font-weight: 600;
+}
+.ref .track {
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--c) 30%, transparent);
+  font-weight: 700;
+}
+.ref.current .track {
+  background: rgba(255, 255, 255, 0.28);
 }
 .ref.tag {
   border-radius: 3px;
@@ -415,8 +433,8 @@ html:not(.dark) .ref.current {
   opacity: 0.9;
 }
 .ref svg {
-  width: 10px;
-  height: 10px;
+  width: calc(10px * var(--s, 1));
+  height: calc(10px * var(--s, 1));
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -467,13 +485,13 @@ html:not(.dark) .ref.current {
 .empty h3 {
   margin: 0 0 6px;
   color: var(--fg);
-  font-size: 13px;
+  font-size: calc(13px * var(--s, 1));
 }
 .empty code,
 .details code,
 .modal code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--muted-bg);
@@ -481,7 +499,7 @@ html:not(.dark) .ref.current {
 }
 .empty pre {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   padding: 8px;
   border-radius: var(--radius);
   background: var(--muted-bg);
@@ -519,7 +537,7 @@ html:not(.dark) .ref.current {
 }
 .details h4 {
   margin: 0 0 4px;
-  font-size: 13px;
+  font-size: calc(13px * var(--s, 1));
   line-height: 1.35;
   white-space: pre-wrap;
   word-break: break-word;
@@ -530,14 +548,14 @@ html:not(.dark) .ref.current {
   color: var(--fg);
   opacity: 0.85;
   margin: 4px 0 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--s, 1));
 }
 .details .kv {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 2px 10px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   margin: 6px 0;
 }
 .details .kv b {
@@ -565,7 +583,7 @@ html:not(.dark) .ref.current {
   gap: 6px;
   align-items: center;
   height: 20px;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--s, 1));
 }
 .file[data-file] {
   cursor: pointer;
@@ -592,7 +610,7 @@ html:not(.dark) .ref.current {
   text-align: center;
   font-weight: 700;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--s, 1));
 }
 .st-A {
   color: var(--lane-2);
@@ -618,7 +636,7 @@ html:not(.dark) .ref.current {
 }
 .file .num {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--s, 1));
   white-space: nowrap;
 }
 .num .add {
@@ -636,7 +654,7 @@ html:not(.dark) .ref.current {
   max-width: min(320px, calc(100vw - 8px));
   max-height: calc(100vh - 8px);
   overflow-y: auto;
-  font: 12px/1.35 var(--sans);
+  font: calc(12px * var(--s, 1)) / 1.35 var(--sans);
   padding: 4px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -647,7 +665,7 @@ html:not(.dark) .ref.current {
 .menu .title {
   padding: 4px 8px 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -659,7 +677,7 @@ html:not(.dark) .ref.current {
   max-width: 100%;
   overflow: hidden;
   line-height: 1.35;
-  font-size: 12px;
+  font-size: calc(12px * var(--s, 1));
   font-family: var(--sans);
   align-items: center;
   gap: 8px;
@@ -694,7 +712,7 @@ html:not(.dark) .ref.current {
   margin-left: auto;
   flex: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--s, 1));
 }
 .menu hr {
   border: 0;
@@ -725,7 +743,7 @@ html:not(.dark) .ref.current {
 }
 .modal h3 {
   margin: 0 0 6px;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--s, 1));
 }
 .modal p {
   margin: 0 0 10px;
@@ -743,7 +761,7 @@ html:not(.dark) .ref.current {
   display: block;
   margin-bottom: 3px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
 }
 .modal input[type='text'],
 .modal textarea,
@@ -783,7 +801,7 @@ html:not(.dark) .ref.current {
   background: var(--bg);
   border: 1px solid var(--border);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   white-space: pre-wrap;
   word-break: break-all;
   color: var(--muted);
@@ -796,7 +814,7 @@ html:not(.dark) .ref.current {
 }
 .modal .error {
   color: var(--danger);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   margin-top: 6px;
 }
 .modal pre.output {
@@ -807,7 +825,7 @@ html:not(.dark) .ref.current {
   background: var(--bg);
   border: 1px solid var(--border);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--s, 1));
   white-space: pre-wrap;
   user-select: text;
 }
@@ -844,5 +862,93 @@ html:not(.dark) .ref.current {
 }
 .modal pre.report {
   max-height: 55vh;
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--s, 1));
+}
+
+/* ---------- branch filter bar ---------- */
+.filterbar {
+  margin: 0 8px 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--muted-bg);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: calc(11.5px * var(--s, 1));
+}
+.filterbar .refs {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.filterbar .plus {
+  color: var(--muted);
+}
+.filterbar .cmp {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.filterbar .cmp b {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.filterbar .cmp.warn {
+  color: var(--danger);
+}
+.filterbar .grow {
+  flex: 1;
+}
+.filterbar .btn {
+  height: calc(20px * var(--s, 1));
+  padding: 0 8px;
+}
+.filterbar button.icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---------- branch picker ---------- */
+.picker .pick-filter {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.pick-list {
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px;
+}
+.pick-head {
+  color: var(--muted);
+  font-size: calc(10.5px * var(--s, 1));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 4px 2px;
+}
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.pick:hover {
+  background: var(--accent-bg);
+}
+.pick .ref {
+  cursor: pointer;
+  max-width: none;
+}
+.pick small {
+  color: var(--muted);
+  margin-left: auto;
+}
+.pick-list .none {
+  margin: 2px 4px;
+  color: var(--muted);
 }
