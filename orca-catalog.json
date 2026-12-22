@@ -18,6 +18,18 @@
       ],
       "releases": [
         {
+          "version": "0.13.0",
+          "commit": "301df980c8119f616b2eec725e09752ce075277d",
+          "contentHash": "64a1408652a0c54f8b3c82e08262b996704baf518419f8a0a2cf1b9aca51c2a4",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Remote Git Graph",
+          "license": "MIT",
+          "repository": "https://github.com/heychs/orca-git-graph",
+          "updatedAt": "2026-12-22T08:33:41+00:00",
+          "changelog": "Click Uncommitted changes to list changed files (grouped like Source Control) and open each one's diff against HEAD."
+        },
+        {
           "version": "0.12.0",
           "commit": "5e123785d100a21ab9732a49dfa04aacf7ae1485",
           "contentHash": "db5cb695d8d9aa47c75e2958c1bd6a9b5828470d6ad6714db3851dc7bf27cc66",
