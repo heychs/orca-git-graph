@@ -216,7 +216,10 @@ async function load({ reset = false, keepScroll = true } = {}) {
     applySearch(false)
     render()
     if (state.selected && !state.items.some((c) => c.h === state.selected)) closeDetails()
-    else if (state.selected && !els.details.classList.contains('hidden')) showDetails(state.selected, true)
+    else if (state.selected && !els.details.classList.contains('hidden')) {
+      if (state.selected === WORKTREE) showWorktreeDetails(true)
+      else showDetails(state.selected, true)
+    }
   } catch (error) {
     showError({ error: { kind: error.code || 'failed', message: error.message } })
   } finally {
@@ -662,14 +665,45 @@ function closeDetails() {
   els.details.classList.add('hidden')
 }
 
-function showWorktreeDetails() {
-  const u = state.data.uncommitted
+const GROUPS = [
+  ['conflict', 'Merge conflicts'],
+  ['staged', 'Staged'],
+  ['both', 'Staged, then changed again'],
+  ['changed', 'Changes'],
+  ['untracked', 'Untracked']
+]
+
+/** The uncommitted row's details: changed files grouped as in Source Control; click for a diff. */
+async function showWorktreeDetails(quiet = false) {
   els.details.classList.remove('hidden')
+  state.detailsSha = WORKTREE
+  if (!quiet) els.detailsBody.innerHTML = `<p style="color:var(--muted)">Loading changes…</p>`
+  const res = await request('worktree.status', {}, 30000).catch((e) => ({ ok: false, error: { message: e.message } }))
+  if (state.selected !== WORKTREE) return
+  if (!res.ok) {
+    els.detailsBody.innerHTML = `<pre>${esc(res.error?.message)}</pre>`
+    return
+  }
+  const stashNote = state.data.stashes.length
+    ? `<span>Stashes</span><b>${state.data.stashes.length}${state.hiddenStashes ? ` (${state.hiddenStashes} on commits not loaded yet)` : ''}</b>`
+    : ''
+  const row = (f) => {
+    const status = f.group === 'untracked' ? 'U' : f.group === 'conflict' ? '!' : (f.work !== ' ' ? f.work : f.index)
+    const label = f.from ? `${f.from} → ${f.path}` : f.path
+    return `<div class="file${f.work === 'D' || (f.index === 'D' && f.work === ' ') ? ' gone' : ''}" data-file="${esc(f.path)}"${f.from ? ` data-from="${esc(f.from)}"` : ''}${f.group === 'untracked' ? ' data-untracked="1"' : ''} title="${esc(`${label}\nClick: diff against HEAD · Right-click: more`)}">
+      <span class="st st-${status === 'U' ? 'A' : status === '!' ? 'D' : status}">${status}</span>
+      <span class="path">&lrm;${esc(label)}</span>
+      <span class="num">${f.add == null ? (f.group === 'untracked' ? 'new' : '') : `<span class="add">+${f.add}</span> <span class="del">−${f.del}</span>`}</span></div>`
+  }
+  const groups = GROUPS.map(([key, title]) => {
+    const list = res.files.filter((f) => f.group === key)
+    return list.length ? `<div class="group-head">${title} <span>${list.length}</span></div>${list.map(row).join('')}` : ''
+  }).join('')
   els.detailsBody.innerHTML = `<button class="icon close" data-close title="Close">✕</button>
     <h4>Uncommitted changes</h4>
-    <div class="kv"><span>Changed</span><b>${u.total - u.untracked} tracked, ${u.untracked} untracked</b>
-    <span>Stashes</span><b>${state.data.stashes.length}${state.hiddenStashes ? ` (${state.hiddenStashes} on commits not loaded yet)` : ''}</b></div>
-    <p class="body">Review and commit them in Orca's Source Control. Right-click this row to stash them.</p>`
+    <div class="kv"><span>Files</span><b>${res.files.length}${res.truncated ? '+' : ''}</b>${stashNote}</div>
+    <div class="files worktree-files">${groups || '<p class="body">No changes.</p>'}</div>
+    <p class="body hint">Click a file for its diff against HEAD. Commit in Orca's Source Control; right-click the row above to stash.</p>`
 }
 
 async function showDetails(sha, quiet = false) {
@@ -718,9 +752,16 @@ async function showDetails(sha, quiet = false) {
 }
 
 async function openFileDiff(fileEl) {
+  const worktree = state.detailsSha === WORKTREE
   const res = await request(
     'diff.open',
-    { sha: state.detailsSha, path: fileEl.dataset.file, from: fileEl.dataset.from || undefined },
+    {
+      sha: worktree ? undefined : state.detailsSha,
+      worktree,
+      untracked: Boolean(fileEl.dataset.untracked),
+      path: fileEl.dataset.file,
+      from: fileEl.dataset.from || undefined
+    },
     60000
   ).catch((err) => ({ ok: false, error: { message: err.message } }))
   if (!res.ok) showOutput('Open diff', res.error?.message || 'Could not open the diff')

@@ -127,6 +127,8 @@ button.link:hover {
   display: flex;
 }
 .diff-main {
+  /* Positioned, so row offsets (for the ruler) are measured from the top of the diff. */
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;

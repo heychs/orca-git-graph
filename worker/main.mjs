@@ -304,7 +304,14 @@ export default function activate(orca) {
     if (error) return { ok: false, info, error }
     if (!info.workspaceId) return { ok: false, error: { kind: 'no_workspace', message: 'No workspace id to open the diff in.' } }
     try {
-      const snapshot = await buildSnapshot(target, { sha: input.sha, file: input.path, from: input.from, signal })
+      const snapshot = await buildSnapshot(target, {
+        sha: input.sha,
+        file: input.path,
+        from: input.from,
+        worktree: input.worktree === true,
+        untracked: input.untracked === true,
+        signal
+      })
       const rel = await writeSnapshot(target, info.path, snapshot, { signal })
       trace.add('diff-snapshot', { file: input.path, sha: input.sha, snapshot: rel, bytes: snapshot.patch.length })
       await orca.host.call('editor.open', { workspaceId: info.workspaceId, path: rel })
@@ -393,6 +400,71 @@ export default function activate(orca) {
     ok: true,
     text: await runDiagnostics(orca, { trace, settings, hostMap, resolveTarget, runGit, graphCommands })
   }))
+
+  // The working tree's changed files, like Source Control: staged, unstaged, untracked, conflicts.
+  handle('worktree.status', async (_input, { signal }) => {
+    const { info, target, error } = await resolveTarget()
+    if (error) return { ok: false, info, error }
+    try {
+      const [st, staged, unstaged] = await runGit(
+        target,
+        [
+          ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+          ['diff', '--cached', '--numstat', '-z', '-M'],
+          ['diff', '--numstat', '-z', '-M']
+        ],
+        { signal, timeoutMs: 30000 }
+      )
+      if (st.code !== 0) return { ok: false, error: { kind: 'git_failed', message: st.err } }
+      const counts = new Map()
+      for (const r of [staged, unstaged]) {
+        const np = r.out.split('\0')
+        for (let i = 0; i < np.length; ) {
+          const head = np[i++]
+          if (!head) continue
+          const [add, del, p] = head.split('\t')
+          let file = p
+          if (p === '') {
+            i++
+            file = np[i++]
+          }
+          const c = counts.get(file) || { add: 0, del: 0, binary: false }
+          if (add === '-') c.binary = true
+          else {
+            c.add += Number(add)
+            c.del += Number(del)
+          }
+          counts.set(file, c)
+        }
+      }
+      const files = []
+      const parts = st.out.split('\0')
+      for (let i = 0; i < parts.length; ) {
+        const entry = parts[i++]
+        if (!entry || entry.length < 4) continue
+        const x = entry[0]
+        const y = entry[1]
+        const file = entry.slice(3)
+        // Renames and copies carry the old path in the next field.
+        const from = x === 'R' || x === 'C' || y === 'R' || y === 'C' ? parts[i++] : null
+        const conflict = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
+        const c = counts.get(file)
+        files.push({
+          path: file,
+          from,
+          index: x,
+          work: y,
+          group: conflict ? 'conflict' : x === '?' ? 'untracked' : x !== ' ' && y === ' ' ? 'staged' : x !== ' ' ? 'both' : 'changed',
+          add: c && !c.binary ? c.add : null,
+          del: c && !c.binary ? c.del : null
+        })
+        if (files.length >= 2000) break
+      }
+      return { ok: true, files, truncated: files.length >= 2000 }
+    } catch (e) {
+      return failure(e, info)
+    }
+  })
 
   // What removing a branch's worktree would lose, for the warning before it.
   handle('worktree.inspect', async (input = {}, { signal }) => {

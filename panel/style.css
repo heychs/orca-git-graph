@@ -988,3 +988,24 @@ ul.facts li {
 ul.facts code {
   word-break: break-all;
 }
+
+/* ---------- uncommitted file groups ---------- */
+.group-head {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-size: calc(10.5px * var(--s, 1));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.group-head span {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.worktree-files .group-head:first-child {
+  margin-top: 0;
+}
+.details .body.hint {
+  color: var(--muted);
+  font-size: calc(11px * var(--s, 1));
+  margin-top: 10px;
+}

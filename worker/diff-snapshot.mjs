@@ -31,7 +31,8 @@ function checkRepoPath(p) {
  * Builds the snapshot: commit info, the file's unified diff against the first parent, and, when
  * small enough, the same diff with the whole file as context ("full file" view).
  */
-export async function buildSnapshot(target, { sha, file, from, signal }) {
+export async function buildSnapshot(target, { sha, file, from, signal, worktree, untracked }) {
+  if (worktree) return buildWorktreeSnapshot(target, { file, from, signal, untracked })
   if (!SHA.test(sha || '')) throw new Error('Invalid commit id')
   if (!checkRepoPath(file) || (from && !checkRepoPath(from))) throw new Error('Invalid file path')
   const paths = from && from !== file ? [from, file] : [file]
@@ -67,9 +68,48 @@ export async function buildSnapshot(target, { sha, file, from, signal }) {
   }
 }
 
+/**
+ * Uncommitted changes to one file: the working tree against HEAD (staged and unstaged together,
+ * as Orca's Source Control shows a file), or the whole file as added when it is untracked.
+ */
+async function buildWorktreeSnapshot(target, { file, from, signal, untracked }) {
+  if (!checkRepoPath(file) || (from && !checkRepoPath(from))) throw new Error('Invalid file path')
+  const paths = from && from !== file ? [from, file] : [file]
+  const diff = (u) =>
+    untracked
+      ? // Exit code 1 means "they differ", which is the normal answer here.
+        ['diff', '--no-color', '--no-ext-diff', '--no-index', `--unified=${u}`, '--', '/dev/null', file]
+      : ['diff', '--no-color', '--no-ext-diff', '-M', `--unified=${u}`, 'HEAD', '--', ...paths]
+  const [head, patch, full] = await runGit(
+    target,
+    [['log', '-1', `--format=%H${'%x1f'}%an${'%x1f'}%at${'%x1f'}%s`, 'HEAD', '--'], diff(3), diff(100000)],
+    { signal, timeoutMs: 60000 }
+  )
+  const ok = (r) => r.code === 0 || (untracked && r.code === 1)
+  if (!ok(patch)) throw new Error(patch.err || 'git diff failed')
+  const [h] = head.code === 0 ? head.out.trim().split('\x1f') : ['']
+  const truncated = patch.out.length > MAX_PATCH
+  return {
+    v: 1,
+    worktree: true,
+    untracked: Boolean(untracked),
+    sha: h || '',
+    parent: h || null,
+    merge: false,
+    author: '',
+    at: Math.floor(Date.now() / 1000),
+    subject: untracked ? 'Untracked file' : 'Uncommitted changes (working tree vs HEAD)',
+    path: file,
+    from: from && from !== file ? from : null,
+    patch: truncated ? patch.out.slice(0, MAX_PATCH) : patch.out,
+    truncated,
+    patchFull: ok(full) && full.out.length <= MAX_PATCH ? full.out : null
+  }
+}
+
 /** Writes the snapshot into the workspace and returns its path relative to the workspace folder. */
 export async function writeSnapshot(target, workspacePath, snapshot, { signal }) {
-  const name = `${safeName(path.posix.basename(snapshot.path))}@${snapshot.sha.slice(0, 7)}${SNAPSHOT_EXT}`
+  const name = `${safeName(path.posix.basename(snapshot.path))}@${snapshot.worktree ? 'working' : snapshot.sha.slice(0, 7)}${SNAPSHOT_EXT}`
   const rel = `${SNAPSHOT_DIR}/${name}`
   const text = JSON.stringify(snapshot)
 

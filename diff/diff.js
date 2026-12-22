@@ -187,10 +187,14 @@ function render() {
       <span class="path" title="${esc(s.path)}">${renamed}<b>${esc(s.path)}</b></span>
       <span class="stat"><span class="add">+${add}</span> <span class="del">−${del}</span></span>
     </div>
-    <div class="sub">
-      <a class="sha" data-copy="${esc(s.sha)}" title="Copy commit SHA">${esc(s.sha.slice(0, 8))}</a>
-      <span class="subject" title="${esc(s.subject)}">${esc(s.subject)}</span>
-      <span class="who">${esc(s.author)} · ${relTime(s.at)}${s.parent ? ` · vs ${esc(s.parent.slice(0, 7))}${s.merge ? ' (first parent)' : ''}` : ' · root commit'}</span>
+    <div class="sub">${
+      s.worktree
+        ? `<span class="subject">${s.untracked ? 'Untracked file (all lines new)' : 'Uncommitted changes, working tree against HEAD'}</span>
+           <span class="who">snapshot ${relTime(s.at)}${s.sha ? ` · HEAD ${esc(s.sha.slice(0, 7))}` : ''}</span>`
+        : `<a class="sha" data-copy="${esc(s.sha)}" title="Copy commit SHA">${esc(s.sha.slice(0, 8))}</a>
+           <span class="subject" title="${esc(s.subject)}">${esc(s.subject)}</span>
+           <span class="who">${esc(s.author)} · ${relTime(s.at)}${s.parent ? ` · vs ${esc(s.parent.slice(0, 7))}${s.merge ? ' (first parent)' : ''}` : ' · root commit'}</span>`
+    }
     </div>
     <div class="bar">
       <div class="seg">
