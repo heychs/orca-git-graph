@@ -279,8 +279,9 @@ export function actionCommands(action, a = {}) {
       return [
         [
           'merge',
-          ...(a.squash ? ['--squash'] : ['--no-edit']),
-          ...(a.noFf && !a.squash ? ['--no-ff'] : []),
+          ...(a.squash ? ['--squash'] : a.noCommit ? ['--no-commit'] : ['--no-edit']),
+          // --no-commit cannot stop a fast-forward, so it always needs --no-ff.
+          ...((a.noFf || a.noCommit) && !a.squash ? ['--no-ff'] : []),
           target(a.target)
         ]
       ]
@@ -309,7 +310,9 @@ export function actionCommands(action, a = {}) {
     }
     case 'continueOperation': {
       const op = a.operation
-      need(['rebase', 'cherry-pick', 'revert'].includes(op), 'Invalid operation')
+      need(['merge', 'rebase', 'cherry-pick', 'revert'].includes(op), 'Invalid operation')
+      // A merge stopped by --no-commit or conflicts is finished with a commit.
+      if (op === 'merge') return [['commit', '--no-edit']]
       return [[op, '--continue']]
     }
     default:

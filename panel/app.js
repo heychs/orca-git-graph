@@ -410,8 +410,13 @@ function renderBanner() {
   }
   const label = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-pick', revert: 'Revert' }[d.operation]
   b.className = 'banner warn'
-  b.innerHTML = `<span class="grow"><b>${label} in progress.</b> Resolve conflicts in Source Control, then continue or abort.</span>
-    ${d.operation !== 'merge' ? '<button class="btn" data-op="continue">Continue</button>' : ''}
+  const isMerge = d.operation === 'merge'
+  b.innerHTML = `<span class="grow"><b>${label} in progress.</b> ${
+    isMerge
+      ? 'Resolve any conflicts and review the changes, then commit the merge or abort.'
+      : 'Resolve conflicts in Source Control, then continue or abort.'
+  }</span>
+    <button class="btn" data-op="continue">${isMerge ? 'Commit merge' : 'Continue'}</button>
     <button class="btn" data-op="abort">Abort</button>`
   b.querySelectorAll('button').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -425,7 +430,7 @@ function renderBanner() {
           build: () => ({ action: 'abortOperation', args: { operation: d.operation } })
         })
       } else {
-        runAction('continueOperation', { operation: d.operation }, `${label} continued`)
+        runAction('continueOperation', { operation: d.operation }, isMerge ? 'Merge committed' : `${label} continued`)
       }
     })
   )
@@ -1425,11 +1430,22 @@ function mergeDialog(target, label) {
     warn: dirtyNote(),
     fields: [
       { type: 'check', key: 'noFf', label: 'Always create a merge commit (--no-ff)', value: true },
+      {
+        type: 'check',
+        key: 'noCommit',
+        label: "Don't commit (--no-commit)",
+        hint: 'Stops before the merge commit so you can review or edit the result, then commit or abort from the banner.',
+        value: false
+      },
       { type: 'check', key: 'squash', label: 'Squash (stage the changes without committing)', value: false }
     ],
     confirmLabel: 'Merge',
-    build: (v) => ({ action: 'merge', args: { target, noFf: v.noFf, squash: v.squash } }),
-    success: `Merged ${label}`
+    build: (v) => {
+      if (v.noCommit && v.squash) throw new Error('Choose either "Don\'t commit" or "Squash", not both.')
+      return { action: 'merge', args: { target, noFf: v.noFf, noCommit: v.noCommit, squash: v.squash } }
+    },
+    success: (v) =>
+      v.noCommit ? `Merged ${label} without committing. Commit it from the banner.` : v.squash ? `Squashed ${label} into the index` : `Merged ${label}`
   })
 }
 
