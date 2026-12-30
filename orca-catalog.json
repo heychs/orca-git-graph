@@ -18,6 +18,18 @@
       ],
       "releases": [
         {
+          "version": "0.14.0",
+          "commit": "64f6e574c9fe9542a9c9a904110c6a8c5357d3a2",
+          "contentHash": "ed1b4ab8ff6602d126fef606357e9279956dc05c920dea8b2f65baeafa778ed9",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Remote Git Graph",
+          "license": "MIT",
+          "repository": "https://github.com/heychs/orca-git-graph",
+          "updatedAt": "2026-12-30T04:12:20+00:00",
+          "changelog": "Merge 대화상자에 '커밋하지 않고 병합(--no-commit)' 옵션 추가, 멈춘 병합을 배너에서 커밋"
+        },
+        {
           "version": "0.13.0",
           "commit": "301df980c8119f616b2eec725e09752ce075277d",
           "contentHash": "64a1408652a0c54f8b3c82e08262b996704baf518419f8a0a2cf1b9aca51c2a4",
